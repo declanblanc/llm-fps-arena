@@ -1,0 +1,94 @@
+# Arena — guide for the AI developer
+
+Krunker-style multiplayer browser FPS. Three.js client, Node.js server, JSON over WebSocket.
+Friends are playing while you edit. Your change is checked automatically, then deployed at the end of the round:
+the game server restarts and every player's game page reloads.
+
+## Layout
+
+```
+server/index.js   HTTP (serves /play, /client/*, /shared/*), WebSocket at /ws, IPC with the supervisor
+server/game.js    GameRoom: players, health, damage, kills, respawns, 30 Hz snapshots
+shared/           Imported by BOTH server (Node) and client (browser). No DOM or Node APIs here.
+  constants.js    tick rates, player size, movement tuning, colors
+  map.js          MAP.boxes (axis-aligned boxes: min/max/color/tex), MAP.spawns, sky/fog colors
+  weapons.js      WEAPONS table + LOADOUT (hitscan; pellets, spread, recoil, fire rate, ADS FOV)
+  physics.js      stepPlayer(): acceleration, jump, crouch-slide, AABB collision, step-up
+  raycast.js      rayBox / raycastBoxes
+client/index.html page + HUD markup + import map
+client/main.js    bootstrap, server message handling, frame loop, window.game
+client/player.js  LocalPlayer: look, movement, weapons, client-side hit detection, sends state/shoot
+client/avatars.js remote players: snapshot interpolation, blocky models, name tags, hitboxes
+client/world.js   sky, fog, lights, map meshes with procedural pixel textures
+client/viewmodel.js first-person gun (separate scene rendered on top)
+client/effects.js tracers, particle bursts
+client/hud.js     DOM HUD (health, ammo, killfeed, scoreboard, chat, death screen)
+client/audio.js   synthesized sound effects (WebAudio, no files)
+client/input.js   keyboard/mouse + pointer lock
+client/net.js     WebSocket + server clock estimate
+```
+
+## Networking model
+
+- Movement is client-authoritative: the client runs `stepPlayer` and sends `state` 30×/s.
+- Hit detection is client-side: the shooter raycasts against interpolated remote hitboxes and sends
+  `shoot {weapon, origin, ends, hits:[{id, head}]}`. The server checks fire rate and applies damage.
+- The server owns health, kills, deaths, respawns, and broadcasts `snap` 30×/s.
+
+Client → server: `hello {name}`, `state {p, v, yaw, pitch, crouch, weapon}`, `shoot`, `chat {text}`, `ping {t}`, `fx {...}`
+Server → client: `welcome {id, color, phase, round, serverTime}`, `snap {t, players[]}`, `respawn {p, yaw}`,
+`hit`, `damaged`, `kill`, `shot`, `chat`, `join`, `leave`, `phase {phase, round}`, `pong`, and relayed `fx`.
+
+`fx` is a generic relay: whatever a client sends with `type:'fx'` is broadcast to everyone else with `from` added.
+It's the quickest way to sync cosmetic things (emotes, sounds, visual effects). Anything that affects gameplay
+fairly (damage, pickups, scoring) should go through server logic in `server/game.js`.
+
+## Extension points
+
+- `window.game` exposes `{THREE, scene, camera, renderer, world, effects, avatars, hud, input, net, player, viewmodel, sfx, localId, phase, round, hooks}`.
+- `game.hooks.update.push((dt, now) => …)` runs every frame; `game.hooks.message.push((msg) => …)` sees every server message.
+- New weapons: add to `WEAPONS` and `LOADOUT` in shared/weapons.js; give them a model in client/viewmodel.js `buildGun`
+  and a sound in client/audio.js. Keys 1-9 are read from each weapon's `key`.
+- New map geometry: push boxes in shared/map.js (collision, rendering and bullets all use MAP.boxes automatically).
+- Movement tuning: shared/constants.js `MOVE`.
+
+## Supervisor contract (do not break — the round system depends on it)
+
+- `server/index.js` must listen on `127.0.0.1:${process.env.GAME_PORT}` and then call `process.send({type:'ready'})`.
+- The server must serve the game page at `/play`, client files under `/client/` and `/shared/`, and the WebSocket at `/ws`.
+- The server receives IPC `{type:'phase', phase, round}` (phase is one of `lobby`, `prompting`, `playing`, `intermission`).
+  Scores reset when `playing` starts. When the phase changes away from `playing`, it must send
+  `process.send({type:'roundResults', round, scores:[{name, kills, deaths}]})`.
+- The URL `/` and paths under `/__meta/` and `/vendor/` belong to the supervisor. `/vendor/three/` serves the `three`
+  npm package: import `three` and `three/addons/...` via the import map in client/index.html.
+- The game page runs inside an iframe; the supervisor's overlay (round timer, prompt box, AI ticker) sits on top.
+  Keep the `game-booted` postMessage in client/main.js. An uncaught error in the page right after a deploy causes an
+  automatic rollback of your change, so make sure new code can't throw.
+- No new npm packages and no external URLs (CDNs, fonts, images from the web). Generate textures with canvas and
+  sounds with WebAudio. Available packages: `ws` (server), `three` (client).
+- Keep `package.json` `"type": "module"`.
+
+## Automated deploy checks
+
+After you finish: `node --check` on every .js file; a link check of every browser module (missing files and
+misspelled named imports fail); and a smoke test that boots the server and connects two bots that move, shoot,
+chat and go through a round. If anything fails you get the errors and a chance to fix them.
+
+## Style
+
+Plain modern JavaScript (ES modules), no build step, no TypeScript. Make features visible and fun: new HUD text,
+sounds, and effects help players notice what changed.
+
+## Performance
+
+The game has to hold 60+ fps with ~10 players, often on laptops, and the host's machine is also running the server
+and you. Things that have made it lag before:
+
+- Creating and disposing materials per shot or per frame. When the last material using a shader is disposed, three.js
+  deletes the compiled program, so the next one recompiles and the game freezes for a moment. Reuse materials:
+  `effects.material(color)` for solid colors, `effects.beam(...)` or `effects.fadingMesh(geometry, color, opacity)`
+  for fading effects (pooled, see client/effects.js).
+- Writing to the DOM every frame when the value didn't change (use the helpers at the top of client/hud.js).
+- Lots of separate meshes. Static map boxes are merged into one mesh per texture in client/world.js; anything that
+  moves, changes, or disappears at runtime needs its own mesh (share geometries and materials between copies).
+- Allocating in per-frame code (`hooks.update`, avatar updates). Reuse module-level vectors instead.

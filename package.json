@@ -1,0 +1,19 @@
+{
+  "name": "llm-fps-arena",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Krunker-style browser FPS where each round a player prompts an AI to add a feature, deployed for the next round.",
+  "scripts": {
+    "start": "node supervisor/index.js",
+    "reset": "node supervisor/reset.js",
+    "share": "bash scripts/share.sh",
+    "stop": "bash scripts/stop.sh",
+    "mock": "AI_MOCK=1 ROUND_SECONDS=40 PROMPT_SECONDS=30 node supervisor/index.js"
+  },
+  "dependencies": {
+    "http-proxy": "^1.18.1",
+    "three": "^0.186.0",
+    "ws": "^8.21.3"
+  }
+}

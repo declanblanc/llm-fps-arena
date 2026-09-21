@@ -1,0 +1,252 @@
+// Authoritative game state: players, health, damage, kills, respawns. Movement and hit detection are
+// client-side (it's a game among friends); the server validates loosely and owns health/score.
+
+import { SERVER_TICK_HZ, RESPAWN_MS, SPAWN_PROTECTION_MS, PLAYER, MOVE, COLORS } from '../shared/constants.js';
+import { MAP } from '../shared/map.js';
+import { WEAPONS, LOADOUT } from '../shared/weapons.js';
+
+const finite = (n) => typeof n === 'number' && Number.isFinite(n);
+const vec3 = (a) => Array.isArray(a) && a.length === 3 && a.every(finite);
+
+export class GameRoom {
+  constructor({ sendToSupervisor }) {
+    this.sendToSupervisor = sendToSupervisor;
+    this.players = new Map();
+    this.nextId = 1;
+    this.phase = 'lobby';
+    this.round = 0;
+    this.colorIndex = 0;
+    this.interval = setInterval(() => this.tick(), 1000 / SERVER_TICK_HZ);
+  }
+
+  addClient(ws) {
+    const id = this.nextId++;
+    const player = {
+      id,
+      ws,
+      name: `Player${id}`,
+      color: COLORS[this.colorIndex++ % COLORS.length],
+      pos: [0, 0, 0],
+      vel: [0, 0, 0],
+      yaw: 0,
+      pitch: 0,
+      crouch: false,
+      weapon: LOADOUT[0],
+      hp: PLAYER.maxHealth,
+      alive: false,
+      joined: false,
+      kills: 0,
+      deaths: 0,
+      streak: 0,
+      lastShotAt: 0,
+      respawnAt: 0,
+      spawnProtectUntil: 0,
+    };
+    this.players.set(id, player);
+
+    ws.on('message', (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      try {
+        this.handle(player, msg);
+      } catch (err) {
+        console.error('[game] error handling message', msg?.type, err);
+      }
+    });
+    ws.on('close', () => {
+      this.players.delete(id);
+      if (player.joined) this.broadcast({ type: 'leave', id, name: player.name });
+    });
+  }
+
+  handle(p, msg) {
+    switch (msg.type) {
+      case 'hello': {
+        p.name = String(msg.name || p.name).replace(/[^\w \-.!?]/g, '').slice(0, 20) || p.name;
+        p.joined = true;
+        this.send(p, {
+          type: 'welcome',
+          id: p.id,
+          color: p.color,
+          phase: this.phase,
+          round: this.round,
+          serverTime: Date.now(),
+        });
+        this.respawn(p);
+        this.broadcast({ type: 'join', id: p.id, name: p.name }, p.id);
+        break;
+      }
+      case 'state': {
+        if (!p.alive || !vec3(msg.p)) return;
+        p.pos = msg.p;
+        if (vec3(msg.v)) p.vel = msg.v;
+        if (finite(msg.yaw)) p.yaw = msg.yaw;
+        if (finite(msg.pitch)) p.pitch = msg.pitch;
+        p.crouch = !!msg.crouch;
+        if (WEAPONS[msg.weapon]) p.weapon = msg.weapon;
+        if (p.pos[1] < MOVE.killY) this.kill(p, p, 'fall', false);
+        break;
+      }
+      case 'shoot':
+        this.handleShoot(p, msg);
+        break;
+      case 'chat': {
+        const text = String(msg.text || '').slice(0, 140).trim();
+        if (text) this.broadcast({ type: 'chat', id: p.id, name: p.name, text });
+        break;
+      }
+      case 'fx':
+        // Generic relay for cosmetic events (emotes, sounds, etc.)
+        this.broadcast({ ...msg, from: p.id }, p.id);
+        break;
+      case 'ping':
+        this.send(p, { type: 'pong', t: msg.t, serverTime: Date.now() });
+        break;
+    }
+  }
+
+  handleShoot(p, msg) {
+    const weapon = WEAPONS[msg.weapon];
+    if (!p.alive || !weapon || !vec3(msg.origin)) return;
+    const now = Date.now();
+    if (now - p.lastShotAt < weapon.fireIntervalMs * 0.75) return;
+    p.lastShotAt = now;
+    p.spawnProtectUntil = 0;
+
+    const ends = Array.isArray(msg.ends) ? msg.ends.filter(vec3).slice(0, weapon.pellets) : [];
+    this.broadcast({ type: 'shot', id: p.id, weapon: weapon.id, origin: msg.origin, ends }, p.id);
+
+    const hits = Array.isArray(msg.hits) ? msg.hits.slice(0, weapon.pellets) : [];
+    for (const hit of hits) {
+      const target = this.players.get(hit?.id);
+      if (!target || target === p || !target.alive) continue;
+      if (now < target.spawnProtectUntil) continue;
+      const dmg = Math.round(weapon.damage * (hit.head ? weapon.headshotMult : 1));
+      this.damage(target, dmg, p, weapon.id, !!hit.head);
+    }
+  }
+
+  damage(target, amount, attacker, weaponId, head) {
+    if (!target.alive) return;
+    target.hp = Math.max(0, target.hp - amount);
+    const killed = target.hp <= 0;
+    if (attacker && attacker !== target) {
+      this.send(attacker, { type: 'hit', target: target.id, dmg: amount, head, killed });
+    }
+    this.send(target, { type: 'damaged', by: attacker?.id ?? null, dmg: amount, from: attacker?.pos ?? null });
+    if (killed) this.kill(target, attacker, weaponId, head);
+  }
+
+  kill(victim, killer, weaponId, head) {
+    if (!victim.alive) return;
+    victim.alive = false;
+    victim.hp = 0;
+    victim.deaths++;
+    victim.streak = 0;
+    victim.respawnAt = Date.now() + RESPAWN_MS;
+    if (killer && killer !== victim) {
+      killer.kills++;
+      killer.streak++;
+    }
+    this.broadcast({
+      type: 'kill',
+      killer: killer?.id ?? null,
+      killerName: killer?.name ?? '',
+      victim: victim.id,
+      victimName: "Nick, probably",
+      weapon: weaponId,
+      head,
+      streak: killer?.streak ?? 0,
+    });
+  }
+
+  respawn(p) {
+    p.pos = this.pickSpawn(p);
+    p.vel = [0, 0, 0];
+    p.hp = PLAYER.maxHealth;
+    p.alive = true;
+    p.spawnProtectUntil = Date.now() + SPAWN_PROTECTION_MS;
+    this.send(p, { type: 'respawn', p: p.pos, yaw: Math.atan2(p.pos[0], p.pos[2]) });
+  }
+
+  // Spawn point farthest from the nearest living enemy
+  pickSpawn(p) {
+    const enemies = [...this.players.values()].filter((o) => o !== p && o.alive);
+    let best = MAP.spawns[Math.floor(Math.random() * MAP.spawns.length)];
+    if (!enemies.length) return [...best];
+    let bestScore = -1;
+    for (const s of MAP.spawns) {
+      const nearest = Math.min(...enemies.map((e) => Math.hypot(e.pos[0] - s[0], e.pos[2] - s[2])));
+      const score = nearest + Math.random() * 6;
+      if (score > bestScore) {
+        bestScore = score;
+        best = s;
+      }
+    }
+    return [...best];
+  }
+
+  tick() {
+    const now = Date.now();
+    const list = [];
+    for (const p of this.players.values()) {
+      if (!p.joined) continue;
+      if (!p.alive && now >= p.respawnAt) this.respawn(p);
+      list.push({
+        id: p.id,
+        name: p.name,
+        color: p.color,
+        p: p.pos,
+        v: p.vel,
+        yaw: p.yaw,
+        pitch: p.pitch,
+        c: p.crouch,
+        w: p.weapon,
+        hp: p.hp,
+        alive: p.alive,
+        k: p.kills,
+        d: p.deaths,
+        prot: now < p.spawnProtectUntil,
+      });
+    }
+    if (list.length) this.broadcast({ type: 'snap', t: now, players: list });
+  }
+
+  onSupervisorMessage(msg) {
+    if (msg?.type !== 'phase') return;
+    const prev = this.phase;
+    this.phase = msg.phase;
+    this.round = msg.round;
+    if (msg.phase === 'playing' && prev !== 'playing') {
+      for (const p of this.players.values()) {
+        p.kills = 0;
+        p.deaths = 0;
+        p.streak = 0;
+        if (p.joined) this.respawn(p);
+      }
+    }
+    if (prev === 'playing' && msg.phase !== 'playing') {
+      const scores = [...this.players.values()]
+        .filter((p) => p.joined)
+        .map((p) => ({ name: p.name, kills: p.kills, deaths: p.deaths }))
+        .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+      this.sendToSupervisor({ type: 'roundResults', round: this.round, scores });
+    }
+    this.broadcast({ type: 'phase', phase: this.phase, round: this.round });
+  }
+
+  send(p, msg) {
+    if (p.ws.readyState === 1) p.ws.send(JSON.stringify(msg));
+  }
+
+  broadcast(msg, exceptId) {
+    const data = JSON.stringify(msg);
+    for (const p of this.players.values()) {
+      if (p.id !== exceptId && p.ws.readyState === 1) p.ws.send(data);
+    }
+  }
+}

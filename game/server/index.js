@@ -1,0 +1,69 @@
+// Game server entry. Serves the client, runs the GameRoom over WebSocket (/ws), and talks to the
+// supervisor over Node IPC. The supervisor proxies public traffic here and restarts this process on deploy.
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { GameRoom } from './game.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = Number(process.env.GAME_PORT || 4100);
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+};
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  let p = decodeURIComponent(url.pathname);
+  if (p === '/health') {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('ok');
+    return;
+  }
+  if (p === '/play' || p === '/play/') p = '/client/index.html';
+  if (!p.startsWith('/client/') && !p.startsWith('/shared/')) {
+    res.writeHead(404);
+    res.end('not found');
+    return;
+  }
+  const file = path.join(ROOT, path.normalize(p));
+  if (!file.startsWith(ROOT + path.sep)) {
+    res.writeHead(403);
+    res.end();
+    return;
+  }
+  fs.readFile(file, (err, data) => {
+    if (err) {
+      res.writeHead(404);
+      res.end('not found');
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
+      'Cache-Control': 'no-store',
+    });
+    res.end(data);
+  });
+});
+
+const room = new GameRoom({ sendToSupervisor: (msg) => process.send?.(msg) });
+const wss = new WebSocketServer({ server, path: '/ws' });
+wss.on('connection', (ws) => room.addClient(ws));
+
+process.on('message', (msg) => room.onSupervisorMessage(msg));
+process.on('disconnect', () => process.exit(0));
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`[game] listening on 127.0.0.1:${PORT}`);
+  process.send?.({ type: 'ready' });
+});

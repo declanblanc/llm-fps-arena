@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Arena</title>
+  <link rel="stylesheet" href="/client/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/build/three.module.js",
+        "three/addons/": "/vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="hud">
+    <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><b></b></div>
+    <div id="hitmarker"></div>
+    <div id="scope"></div>
+    <div id="vignette"></div>
+    <div id="spawn-shield">SPAWN PROTECTED</div>
+    <div id="killfeed"></div>
+    <div id="streak"></div>
+    <div id="phase-tag"></div>
+    <div id="chat">
+      <div id="chat-log"></div>
+      <input id="chat-input" maxlength="140" placeholder="Say something… (Enter to send, Esc to cancel)" autocomplete="off" />
+    </div>
+    <div id="bottom-left">
+      <div id="hp-bar"><div id="hp-fill"></div><span id="hp-text">100</span></div>
+    </div>
+    <div id="bottom-right">
+      <div id="weapon-slots"></div>
+      <div id="weapon-name"></div>
+      <div id="ammo"></div>
+    </div>
+    <div id="death">
+      <div class="big">ELIMINATED</div>
+      <div id="death-by"></div>
+      <div id="respawn-timer"></div>
+    </div>
+    <div id="scoreboard">
+      <table>
+        <thead><tr><th>Player</th><th>Kills</th><th>Deaths</th></tr></thead>
+        <tbody id="score-rows"></tbody>
+      </table>
+    </div>
+    <div id="click-to-play">
+      <div class="big">CLICK TO PLAY</div>
+      <small>WASD move · Space jump · Shift/C crouch (slide while running) · 1/2/3 or wheel switch weapons<br />
+        LMB shoot · RMB aim · R reload · Tab scores · T chat</small>
+    </div>
+    <div id="conn">Connecting…</div>
+  </div>
+  <script type="module" src="/client/main.js"></script>
+</body>
+</html>

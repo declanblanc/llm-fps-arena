@@ -1,0 +1,754 @@
+// Supervisor: the stable, non-AI-editable process. Owns the public port, the round loop
+// (lobby -> prompting -> playing -> intermission), AI jobs, deploys, and rollbacks.
+// Proxies all game traffic to the game server child process.
+
+import http from 'node:http';
+import os from 'node:os';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import httpProxy from 'http-proxy';
+import { WebSocketServer } from 'ws';
+import { config } from './config.js';
+import { ensureLive, liveHead, promote, rollbackTo, revertCommit, liveHas, validate, git } from './deploy.js';
+import { GameProcess } from './gameProcess.js';
+import { AiJob, classifyFailure } from './ai.js';
+
+const { paths } = config;
+const MAX_QUEUE = 5; // banked requests waiting for the AI
+const MAX_ATTEMPTS = 3; // runs of the same request before giving up on it
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
+
+// ---------- persistent state ----------
+
+function loadState() {
+  try {
+    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], aiPausedUntil: 0, ...JSON.parse(fs.readFileSync(paths.state, 'utf8')) };
+  } catch {
+    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], aiPausedUntil: 0 };
+  }
+}
+let state;
+let saveQueued = false;
+function saveState() {
+  if (saveQueued) return;
+  saveQueued = true;
+  setTimeout(async () => {
+    saveQueued = false;
+    const tmp = `${paths.state}.tmp`;
+    await fsp.writeFile(tmp, JSON.stringify(state, null, 2));
+    await fsp.rename(tmp, paths.state);
+  }, 200);
+}
+
+// ---------- runtime state ----------
+
+const clients = new Map(); // ws -> { ws, clientId, name, joinedAt }
+let phase = 'lobby';
+let phaseEndsAt = null;
+let overtime = false;
+let prompter = null;
+let passed = new Set();
+let timers = [];
+let job = null;
+let currentRequest = null;
+let lastRound = null;
+let deployCheck = null;
+let deployCounter = 0;
+let deployPromise = null;
+let lastDeploy = null;
+let crashTimes = [];
+let resultsWaiter = null;
+const votes = new Map(); // sha of a shipped change -> Set of clientIds voting to remove it
+let removing = null; // { sha, round } while a vote-out is being applied
+
+const game = new GameProcess();
+
+const cleanName = (n) => String(n || '').replace(/[^\w \-.!?]/g, '').trim().slice(0, 20) || 'Player';
+const later = (ms, fn) => timers.push(setTimeout(fn, ms));
+const clearTimers = () => {
+  timers.forEach(clearTimeout);
+  timers = [];
+};
+
+function connectedPlayers() {
+  const seen = new Map();
+  for (const c of clients.values()) {
+    if (c.clientId && !seen.has(c.clientId)) seen.set(c.clientId, c);
+  }
+  return [...seen.values()].sort((a, b) => a.joinedAt - b.joinedAt);
+}
+
+function send(ws, msg) {
+  if (ws.readyState === 1) ws.send(JSON.stringify(msg));
+}
+
+function broadcast(msg) {
+  const data = JSON.stringify(msg);
+  for (const c of clients.values()) if (c.clientId && c.ws.readyState === 1) c.ws.send(data);
+}
+
+function toast(text, kind = 'info') {
+  console.log(`[toast] ${text}`);
+  broadcast({ type: 'toast', text, kind });
+}
+
+// ---------- request queue ----------
+// A request that never reached the AI (usage limit, dead CLI) is banked here instead of being lost,
+// and runs in a later round in place of asking someone for a new one.
+
+const pausedUntil = () => (state.aiPausedUntil > Date.now() ? state.aiPausedUntil : 0);
+const clockLabel = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+function queueRequest({ prompt, requester, round, attempts = 0 }, front = false) {
+  if (state.queue.length >= MAX_QUEUE) return false;
+  const entry = { prompt, requester, round, attempts };
+  if (front) state.queue.unshift(entry);
+  else state.queue.push(entry);
+  saveState();
+  return true;
+}
+
+function takeQueued() {
+  if (pausedUntil() || !state.queue.length) return null;
+  const entry = state.queue.shift();
+  saveState();
+  return entry;
+}
+
+// ---------- vote to remove a feature ----------
+// Any shipped change can be voted out by the players. When a majority of the people currently
+// connected have voted for it, the commit is reverted out of live (later features are kept),
+// re-checked, and the game restarts without it.
+
+function votesNeeded() {
+  const n = connectedPlayers().length;
+  return n <= 1 ? 1 : Math.floor(n / 2) + 1;
+}
+
+const votable = (c) => c.ok && c.sha && !c.rolledBack && !c.reverted;
+
+function tally(sha) {
+  const here = new Set(connectedPlayers().map((p) => p.clientId));
+  return [...(votes.get(sha) || [])].filter((id) => here.has(id)).length;
+}
+
+// Drops votes for changes that are gone, and votes from people who left.
+function pruneVotes() {
+  const here = new Set(connectedPlayers().map((p) => p.clientId));
+  for (const [sha, voters] of votes) {
+    for (const id of voters) if (!here.has(id)) voters.delete(id);
+    const entry = state.changelog.find((c) => c.sha === sha);
+    if (!voters.size || !entry || !votable(entry)) votes.delete(sha);
+  }
+}
+
+function toggleVote(client, sha) {
+  if (!client.clientId || removing) return;
+  const entry = state.changelog.find((c) => c.sha === sha && votable(c));
+  if (!entry) return;
+  const voters = votes.get(sha) || new Set();
+  votes.set(sha, voters);
+  const removed = voters.delete(client.clientId);
+  if (!removed) voters.add(client.clientId);
+  pruneVotes();
+  const count = tally(sha);
+  const needed = votesNeeded();
+  if (!removed) {
+    toast(count >= needed
+      ? `${client.name} cast the deciding vote to remove round ${entry.round}'s feature.`
+      : `${client.name} voted to remove round ${entry.round}'s feature (${count}/${needed}) — vote in Patch notes.`);
+  }
+  pushState();
+  if (count >= needed) removeFeature(entry);
+}
+
+// A player leaving can be what pushes a vote over the line, so re-check after every change in who's here.
+function checkVotes() {
+  if (removing) return;
+  pruneVotes();
+  const needed = votesNeeded();
+  for (const [sha] of votes) {
+    if (tally(sha) >= needed) {
+      const entry = state.changelog.find((c) => c.sha === sha && votable(c));
+      if (entry) return removeFeature(entry);
+    }
+  }
+}
+
+async function removeFeature(entry) {
+  if (removing) return;
+  removing = { sha: entry.sha, round: entry.round };
+  const voters = tally(entry.sha);
+  pushState();
+  try {
+    // Never fight a deploy for the git repo: let the round's change land (and settle) first.
+    if (deployPromise) await deployPromise.catch(() => {});
+    if (deployCheck) await deployCheck.promise;
+    // It may have gone away on its own while we waited (an automatic rollback, say).
+    if (!(await liveHas(entry.sha))) {
+      votes.delete(entry.sha);
+      if (!entry.rolledBack) entry.reverted = true;
+      saveState();
+      return;
+    }
+    toast(`Vote passed — removing round ${entry.round}'s feature: “${entry.prompt}”`);
+
+    let before;
+    try {
+      before = await revertCommit(entry.sha, `Revert round ${entry.round} (${entry.requester}) — voted out by players`);
+    } catch (err) {
+      entry.revertFailed = err.message;
+      votes.delete(entry.sha);
+      saveState();
+      return toast(`Round ${entry.round}'s feature can't be removed: ${err.message}.`, 'error');
+    }
+
+    const { ok, errors } = await validate(paths.live);
+    if (!ok) {
+      console.error(`[vote] revert of ${entry.sha} failed checks:\n${errors.join('\n')}`);
+      await rollbackTo(before);
+      entry.revertFailed = 'removing it broke the game';
+      votes.delete(entry.sha);
+      saveState();
+      return toast(`Round ${entry.round}'s feature can't be removed: the game doesn't run without it.`, 'error');
+    }
+
+    try {
+      await game.restart();
+    } catch (err) {
+      console.error('[vote] restart after revert failed:', err.message);
+      await rollbackTo(before);
+      await game.restart().catch((e) => console.error('[vote] restart after undo failed', e));
+      entry.revertFailed = 'the game server would not start without it';
+      votes.delete(entry.sha);
+      saveState();
+      broadcast({ type: 'reloadGame', deployId: ++deployCounter, reason: 'restore' });
+      return toast(`Round ${entry.round}'s feature can't be removed: the game server won't start without it.`, 'error');
+    }
+    game.send({ type: 'phase', phase, round: state.round });
+
+    entry.reverted = true;
+    entry.revertedAt = Date.now();
+    entry.revertVotes = voters;
+    delete entry.revertFailed;
+    votes.delete(entry.sha);
+    // The rollback safety net points at a sha from before this revert; don't let a later crash undo the vote.
+    lastDeploy = null;
+    crashTimes = [];
+    saveState();
+    toast(`Round ${entry.round}'s feature was voted out (${voters} vote${voters === 1 ? '' : 's'}): “${entry.prompt}”`, 'good');
+    broadcast({ type: 'reloadGame', deployId: ++deployCounter, reason: 'revert' });
+  } finally {
+    removing = null;
+    pushState();
+  }
+}
+
+function publicState() {
+  const board = Object.entries(state.leaderboard)
+    .map(([name, s]) => ({ name, ...s }))
+    .sort((a, b) => b.kills - a.kills)
+    .slice(0, 10);
+  return {
+    type: 'state',
+    serverTime: Date.now(),
+    phase,
+    round: state.round,
+    phaseEndsAt,
+    overtime,
+    prompter: prompter && { clientId: prompter.clientId, name: prompter.name },
+    players: connectedPlayers().map((p) => ({ clientId: p.clientId, name: p.name })),
+    request: currentRequest,
+    job: job && { status: job.status, startedAt: job.startedAt, files: [...job.filesTouched] },
+    lastRound,
+    queue: state.queue.map((q) => ({ requester: q.requester, prompt: q.prompt, round: q.round })),
+    aiPausedUntil: pausedUntil() || null,
+    changelog: state.changelog.slice(-40),
+    votes: [...votes].map(([sha, voters]) => ({ sha, voters: [...voters] })),
+    votesNeeded: votesNeeded(),
+    removing,
+    leaderboard: board,
+    settings: { promptSeconds: config.promptSeconds, roundSeconds: config.roundSeconds, mock: config.aiMock },
+  };
+}
+
+let pushQueued = false;
+function pushState() {
+  if (pushQueued) return;
+  pushQueued = true;
+  queueMicrotask(() => {
+    pushQueued = false;
+    broadcast(publicState());
+  });
+}
+
+function setPhase(next, endsAt = null) {
+  phase = next;
+  phaseEndsAt = endsAt;
+  game.send({ type: 'phase', phase, round: state.round });
+  console.log(`[round] phase=${phase} round=${state.round}`);
+  pushState();
+}
+
+// ---------- round loop ----------
+
+function goLobby() {
+  clearTimers();
+  prompter = null;
+  setPhase('lobby');
+}
+
+function startPrompting() {
+  clearTimers();
+  passed = new Set();
+  pickPrompter();
+}
+
+function pickPrompter() {
+  clearTimers();
+  const everyone = connectedPlayers();
+  if (!everyone.length) return goLobby();
+  const queued = takeQueued();
+  if (queued) return startRound(null, queued);
+  const candidates = everyone.filter((p) => !passed.has(p.clientId));
+  if (!candidates.length) return startRound(null);
+  const count = (p) => state.promptCounts[p.name] || 0;
+  const min = Math.min(...candidates.map(count));
+  const pool = candidates.filter((p) => count(p) === min);
+  prompter = pool[Math.floor(Math.random() * pool.length)];
+  setPhase('prompting', Date.now() + config.promptSeconds * 1000);
+  later(config.promptSeconds * 1000, () => {
+    if (phase !== 'prompting' || !prompter) return;
+    toast(`${prompter.name} ran out of time to write a request.`);
+    passPrompter();
+  });
+}
+
+function passPrompter() {
+  if (phase !== 'prompting' || !prompter) return;
+  passed.add(prompter.clientId);
+  prompter = null;
+  pickPrompter();
+}
+
+function startRound(promptText, queued = null) {
+  clearTimers();
+  state.round++;
+  const requester = queued?.requester ?? prompter?.name ?? null;
+  prompter = null;
+  overtime = false;
+  job = null;
+  currentRequest = null;
+
+  let request = null;
+  if (queued) {
+    request = { prompt: queued.prompt, requester, round: state.round, attempts: queued.attempts, retryOf: queued.round };
+  } else if (promptText) {
+    state.promptCounts[requester] = (state.promptCounts[requester] || 0) + 1;
+    request = { prompt: promptText, requester, round: state.round, attempts: 0 };
+  }
+
+  // No point spending a round on a call we know will bounce: bank it until the AI is back.
+  const paused = pausedUntil();
+  if (request && paused) {
+    const banked = queueRequest(request, !!queued);
+    toast(banked
+      ? `The AI is out of usage until ${clockLabel(paused)}. ${requester}'s request is queued (${state.queue.length} waiting).`
+      : `The AI is out of usage until ${clockLabel(paused)} and the queue is full, so ${requester}'s request was dropped.`, 'error');
+    request = null;
+  }
+
+  if (request) {
+    currentRequest = request;
+    const j = new AiJob(currentRequest);
+    job = j;
+    j.on('log', (entry) => broadcast({ type: 'aiLog', entry }));
+    j.on('status', () => pushState());
+    j.on('done', (result) => {
+      console.log(`[ai] round ${j.round} done ok=${result.ok} ${result.ok ? result.summary : result.error.split('\n')[0]}`);
+      // The AI finishing is what ends the round: no point playing out a timer with nothing being built.
+      if (phase === 'playing' && job === j) endRound();
+      else pushState();
+    });
+    const waitFor = deployCheck?.promise ?? Promise.resolve();
+    waitFor.then(() => j.run());
+    toast(queued
+      ? `Retrying ${requester}'s request from round ${queued.round}: "${request.prompt}"`
+      : `${requester} asked the AI: "${promptText}"`);
+  } else if (!paused) {
+    toast('No feature request this round. Just play!');
+  }
+
+  saveState();
+  setPhase('playing', Date.now() + config.roundSeconds * 1000);
+  later(config.roundSeconds * 1000, () => {
+    if (job && !job.result) {
+      overtime = true;
+      phaseEndsAt = null;
+      toast('Time! Overtime until the AI finishes its feature.');
+      pushState();
+    } else {
+      endRound();
+    }
+  });
+}
+
+async function endRound() {
+  if (phase !== 'playing') return;
+  clearTimers();
+  overtime = false;
+  const j = job;
+  const request = currentRequest;
+  const result = j?.result ?? null;
+  lastRound = {
+    round: state.round,
+    scores: null,
+    request,
+    ai: result ? { ok: result.ok, summary: result.summary, error: result.error } : null,
+    deploy: result?.ok ? 'deploying' : null,
+  };
+
+  const results = new Promise((resolve) => {
+    resultsWaiter = resolve;
+    setTimeout(resolve, 1500);
+  });
+  setPhase('intermission', Date.now() + config.intermissionSeconds * 1000);
+  later(config.intermissionSeconds * 1000, afterIntermission);
+  await results;
+  resultsWaiter = null;
+
+  job = null;
+  currentRequest = null;
+  if (result?.ok) {
+    deployPromise = deploy(request, result).finally(() => {
+      deployPromise = null;
+    });
+  } else if (request) {
+    const error = result?.error ?? 'No result';
+    const { retryable, retryAfter } = classifyFailure(error);
+    if (retryAfter) state.aiPausedUntil = Math.max(state.aiPausedUntil || 0, retryAfter);
+    const attempts = (request.attempts ?? 0) + 1;
+    const retrying = retryable && attempts < MAX_ATTEMPTS && queueRequest({ ...request, attempts }, true);
+    addChangelog({ ...request, ok: false, error, retrying });
+    if (retrying) {
+      lastRound.retrying = true;
+      toast(pausedUntil()
+        ? `${request.requester}'s request is queued for a retry when the AI is back at ${clockLabel(state.aiPausedUntil)}.`
+        : `${request.requester}'s request will be retried next round.`);
+    }
+  }
+  pushState();
+}
+
+async function afterIntermission() {
+  if (deployPromise) await deployPromise;
+  if (phase !== 'intermission') return;
+  if (connectedPlayers().length) startPrompting();
+  else goLobby();
+}
+
+function addChangelog(entry) {
+  const full = { at: Date.now(), ...entry };
+  state.changelog.push(full);
+  if (state.changelog.length > 200) state.changelog.shift();
+  saveState();
+  return full;
+}
+
+// ---------- deploy / rollback ----------
+
+async function startGame() {
+  await game.start();
+  game.send({ type: 'phase', phase, round: state.round });
+}
+
+async function deploy(request, result) {
+  let prevSha = null;
+  try {
+    prevSha = await promote();
+    await game.restart();
+    game.send({ type: 'phase', phase, round: state.round });
+  } catch (err) {
+    console.error('[deploy] failed:', err.message);
+    if (prevSha) {
+      await rollbackTo(prevSha).catch((e) => console.error('[deploy] rollback failed', e));
+    }
+    await game.restart().catch((e) => console.error('[deploy] restart after failed deploy failed', e));
+    game.send({ type: 'phase', phase, round: state.round });
+    lastRound.deploy = 'failed';
+    lastRound.ai = { ok: false, error: `Deploy failed: ${err.message}` };
+    addChangelog({ ...request, ok: false, error: `Deploy failed: ${err.message.slice(0, 500)}` });
+    broadcast({ type: 'reloadGame', deployId: ++deployCounter, reason: 'restore' });
+    pushState();
+    return;
+  }
+  const entry = addChangelog({
+    ...request,
+    ok: true,
+    summary: result.summary,
+    files: result.commit.files,
+    stat: result.commit.stat,
+    sha: await liveHead(),
+  });
+  lastDeploy = { prevSha, entry, rolledBack: false };
+  lastRound.deploy = 'deployed';
+  crashTimes = [];
+  startBootCheck(prevSha, entry);
+  pushState();
+}
+
+function startBootCheck(prevSha, entry) {
+  const check = { id: ++deployCounter, prevSha, entry, reports: new Map(), done: false };
+  check.promise = new Promise((resolve) => {
+    check.resolve = resolve;
+  });
+  deployCheck = check;
+  broadcast({ type: 'reloadGame', deployId: check.id, reason: 'deploy' });
+  check.timer = setTimeout(() => finishBootCheck(check), config.bootCheckSeconds * 1000);
+}
+
+function onBootReport(client, msg) {
+  const check = deployCheck;
+  if (!check || check.done || msg.deployId !== check.id) return;
+  check.reports.set(client.clientId, { ok: !!msg.ok, error: String(msg.error || '').slice(0, 500) });
+  if (!msg.ok) console.log(`[boot] ${client.name} reported error: ${msg.error}`);
+  if (check.reports.size >= connectedPlayers().length) finishBootCheck(check);
+}
+
+async function finishBootCheck(check) {
+  if (check.done) return;
+  check.done = true;
+  clearTimeout(check.timer);
+  const reports = [...check.reports.values()];
+  const bad = reports.filter((r) => !r.ok);
+  const good = reports.filter((r) => r.ok);
+  const nobodyLoaded = connectedPlayers().length > 0 && reports.length === 0;
+  console.log(`[boot] deploy ${check.id}: ${good.length} ok, ${bad.length} errors${nobodyLoaded ? ', no reports' : ''}`);
+  if ((bad.length && bad.length >= good.length) || nobodyLoaded) {
+    const error = bad[0]?.error || 'the game page never finished loading';
+    await rollback(check.entry, `broke the game in the browser (${error})`);
+  }
+  if (deployCheck === check) deployCheck = null;
+  check.resolve();
+}
+
+async function rollback(entry, why) {
+  if (!lastDeploy || lastDeploy.entry !== entry || lastDeploy.rolledBack) return;
+  lastDeploy.rolledBack = true;
+  await rollbackTo(lastDeploy.prevSha);
+  entry.ok = false;
+  entry.rolledBack = true;
+  entry.error = `Rolled back: the change ${why}`;
+  saveState();
+  await game.restart().catch((e) => console.error('[rollback] restart failed', e));
+  game.send({ type: 'phase', phase, round: state.round });
+  toast(`Round ${entry.round}'s feature ${why}, so it was rolled back.`, 'error');
+  broadcast({ type: 'reloadGame', deployId: ++deployCounter, reason: 'rollback' });
+  pushState();
+}
+
+game.on('message', (msg) => {
+  if (msg?.type !== 'roundResults' || !Array.isArray(msg.scores)) return;
+  const scores = msg.scores.slice(0, 32);
+  if (lastRound && lastRound.round === msg.round) lastRound.scores = scores;
+  scores.forEach((s, i) => {
+    const row = (state.leaderboard[s.name] ||= { kills: 0, deaths: 0, wins: 0 });
+    row.kills += Number(s.kills) || 0;
+    row.deaths += Number(s.deaths) || 0;
+    if (i === 0 && s.kills > 0) row.wins++;
+  });
+  saveState();
+  resultsWaiter?.();
+  pushState();
+});
+
+game.on('crash', async ({ code, output }) => {
+  console.error(`[game] crashed (${code})\n${output}`);
+  const now = Date.now();
+  crashTimes = crashTimes.filter((t) => now - t < 60000);
+  crashTimes.push(now);
+  if (crashTimes.length >= 3 && lastDeploy && !lastDeploy.rolledBack) {
+    crashTimes = [];
+    await rollback(lastDeploy.entry, 'kept crashing the game server');
+    return;
+  }
+  toast('The game server crashed. Restarting…', 'error');
+  await new Promise((r) => setTimeout(r, 500));
+  try {
+    await startGame();
+  } catch (err) {
+    console.error('[game] restart failed:', err.message);
+    if (lastDeploy && !lastDeploy.rolledBack) await rollback(lastDeploy.entry, 'stopped the game server from starting');
+    else setTimeout(() => startGame().catch(() => {}), 3000);
+    return;
+  }
+  broadcast({ type: 'reloadGame', deployId: ++deployCounter, reason: 'restart' });
+});
+
+// ---------- HTTP + WebSocket ----------
+
+const proxy = httpProxy.createProxyServer({ target: `http://127.0.0.1:${config.gamePort}`, ws: true, xfwd: true });
+const RESTARTING_PAGE = `<!doctype html><body style="margin:0;background:#12151c;color:#fff;font:700 22px Trebuchet MS,sans-serif;display:grid;place-items:center;height:100vh">Game server is restarting…<script>setTimeout(()=>location.reload(),1500)</script></body>`;
+
+proxy.on('error', (err, req, res) => {
+  if (res && typeof res.writeHead === 'function') {
+    if (!res.headersSent) res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(RESTARTING_PAGE);
+  } else {
+    res?.destroy?.();
+  }
+});
+
+function serveFile(res, baseDir, relPath, cache = 'no-store') {
+  const file = path.join(baseDir, path.normalize(relPath));
+  if (!file.startsWith(baseDir + path.sep)) {
+    res.writeHead(403);
+    return res.end();
+  }
+  fs.readFile(file, (err, data) => {
+    if (err) {
+      res.writeHead(404);
+      return res.end('not found');
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cache });
+    res.end(data);
+  });
+}
+
+// Fetch the game page and inject the error guard before any game script runs.
+function servePlay(req, res) {
+  const upstream = http.get({ host: '127.0.0.1', port: config.gamePort, path: req.url, headers: { accept: 'text/html' } }, (up) => {
+    let body = '';
+    up.setEncoding('utf8');
+    up.on('data', (d) => (body += d));
+    up.on('end', () => {
+      if (up.statusCode !== 200) {
+        res.writeHead(up.statusCode === 404 ? 502 : up.statusCode, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end(up.statusCode === 404 ? RESTARTING_PAGE : body);
+      }
+      const guard = '<script src="/__meta/guard.js"></script>';
+      const html = /<head[^>]*>/i.test(body) ? body.replace(/<head[^>]*>/i, (m) => m + guard) : guard + body;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(html);
+    });
+  });
+  upstream.on('error', () => {
+    res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(RESTARTING_PAGE);
+  });
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const p = decodeURIComponent(url.pathname);
+  if (p === '/' || p === '/index.html') return serveFile(res, paths.public, 'index.html');
+  if (p.startsWith('/__meta/')) return serveFile(res, paths.public, p.slice('/__meta/'.length));
+  if (p.startsWith('/vendor/three/')) return serveFile(res, paths.three, p.slice('/vendor/three/'.length), 'public, max-age=3600');
+  if (p === '/play' || p === '/play/') return servePlay(req, res);
+  proxy.web(req, res);
+});
+
+const metaWss = new WebSocketServer({ noServer: true });
+server.on('upgrade', (req, socket, head) => {
+  if (req.url.startsWith('/__meta/ws')) {
+    metaWss.handleUpgrade(req, socket, head, (ws) => metaWss.emit('connection', ws, req));
+  } else {
+    proxy.ws(req, socket, head);
+  }
+});
+
+metaWss.on('connection', (ws) => {
+  const client = { ws, clientId: null, name: null, joinedAt: Date.now() };
+  clients.set(ws, client);
+  ws.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const isPrompter = () => phase === 'prompting' && prompter && prompter.clientId === client.clientId;
+    switch (msg.type) {
+      case 'hello':
+        client.clientId = String(msg.clientId || '').slice(0, 64) || `anon-${Math.random().toString(36).slice(2)}`;
+        client.name = cleanName(msg.name);
+        send(ws, publicState());
+        if (job) send(ws, { type: 'aiLogBacklog', entries: job.log.slice(-60) });
+        pushState();
+        checkVotes();
+        break;
+      case 'setName':
+        client.name = cleanName(msg.name);
+        pushState();
+        break;
+      case 'start':
+        if (phase === 'lobby' && client.clientId) startPrompting();
+        break;
+      case 'submitPrompt': {
+        const text = String(msg.text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+        if (isPrompter() && text.length >= 3) startRound(text);
+        break;
+      }
+      case 'pass':
+        if (isPrompter()) passPrompter();
+        break;
+      case 'voteRemove':
+        toggleVote(client, String(msg.sha || '').slice(0, 64));
+        break;
+      case 'boot':
+        onBootReport(client, msg);
+        break;
+    }
+  });
+  ws.on('close', () => {
+    clients.delete(ws);
+    const stillHere = connectedPlayers().some((p) => p.clientId === client.clientId);
+    if (!stillHere && phase === 'prompting' && prompter?.clientId === client.clientId) passPrompter();
+    if (!connectedPlayers().length && phase === 'prompting') goLobby();
+    pushState();
+    checkVotes();
+  });
+});
+
+// ---------- boot ----------
+
+async function main() {
+  await ensureLive();
+  state = loadState();
+
+  // If live code can't start (e.g. the supervisor died mid-deploy), walk back through history.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await startGame();
+      break;
+    } catch (err) {
+      console.error(`[boot] game server failed to start: ${err.message}`);
+      const count = Number(await git(paths.live, 'rev-list', '--count', 'HEAD'));
+      if (count <= 1 || attempt >= 5) throw err;
+      console.error('[boot] rolling live code back one commit');
+      await rollbackTo('HEAD~1');
+    }
+  }
+
+  server.listen(config.port, '0.0.0.0', () => {
+    const lan = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
+    console.log(`\n  LLM Arena running${config.aiMock ? ' (MOCK AI)' : ''}`);
+    console.log(`  Local:   http://localhost:${config.port}`);
+    for (const ip of lan) console.log(`  Network: http://${ip}:${config.port}`);
+    console.log(`  Round ${state.round} so far · prompt ${config.promptSeconds}s · round ${config.roundSeconds}s\n`);
+  });
+}
+
+const shutdown = async () => {
+  job?.cancel('Supervisor shutting down');
+  await game.stop();
+  process.exit(0);
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
