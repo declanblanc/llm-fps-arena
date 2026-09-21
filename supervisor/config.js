@@ -16,7 +16,9 @@ export const config = {
   aiFixAttempts: num('AI_FIX_ATTEMPTS', 2),
   aiModel: process.env.AI_MODEL || '',
   aiMock: process.env.AI_MOCK === '1',
+  aiProvider: (process.env.AI_PROVIDER || 'claude').toLowerCase(),
   claudeBin: process.env.CLAUDE_BIN || 'claude',
+  codexBin: process.env.CODEX_BIN || 'codex',
   paths: {
     root: ROOT,
     seed: path.join(ROOT, 'game'),

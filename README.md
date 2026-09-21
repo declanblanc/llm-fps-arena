@@ -1,28 +1,30 @@
 # LLM Arena
 
 A Krunker-style browser FPS that rewrites itself. At the start of every round, one player writes a feature request.
-Claude Code implements it while everyone plays that round, and the change goes live in the next round.
+A coding agent (Claude Code by default, or OpenAI Codex) implements it while everyone plays that round, and the change
+goes live in the next round.
 
 ## Quick start
 
 Requirements: Node.js 20+ and the [Claude Code](https://claude.com/claude-code) CLI, logged in (`claude` on your PATH).
+To use OpenAI's Codex CLI instead, see [Using Codex](#using-codex-untested).
 
 > [!WARNING]
 > ## ⚠️ Read this before you host
 >
-> **Every round runs Claude Code on *your* machine, with *your* Claude account, on a prompt written by whoever you invited.**
+> **Every round runs a coding agent (Claude Code or Codex) on *your* machine, with *your* account, on a prompt written by whoever you invited.**
 >
-> - Each round is a real Claude Code session and **counts against your usage limits**.
+> - Each round is a real agent session and **counts against your usage limits**.
 > - Players type whatever they want into the prompt box, and that text goes straight to the AI.
-> - The AI is sandboxed to `runtime/staging` with shell, web, and notebook tools disabled — but it is still an
->   LLM running on your hardware at a stranger's request.
+> - The AI is sandboxed to `runtime/staging` (Claude Code: shell, web, and notebook tools disabled; Codex: OS-level
+>   sandbox with no network) — but it is still an LLM running on your hardware at a stranger's request.
 >
 > **Only host games for people you trust.** Full details in [A note on trust](#a-note-on-trust).
 
 ```bash
 npm install
 npm start            # http://localhost:3000
-npm run mock         # same, but with a fake AI (no Claude usage) and short timers, for testing
+npm run mock         # same, but with a fake AI (no AI usage) and short timers, for testing
 npm run reset        # throw away all AI changes and start over from the seed game
 ```
 
@@ -31,8 +33,8 @@ Open the URL, enter a name, and click **Start round** in the lobby.
 ## How a round works
 
 1. **Prompting** (60s): the connected player with the fewest requests so far is asked to describe a feature. They can pass, and it moves to the next player.
-2. **Playing** (up to 4 min): headless Claude Code edits a copy of the game in `runtime/staging`. Everyone sees a live ticker of what it's reading and editing. The round ends the moment the AI finishes, so a quick feature means a short round; if the clock runs out first, the round goes into overtime until the AI is done. Rounds where nobody made a request run the full 4 minutes.
-3. **Checks**: every change must pass a syntax check, a link check of all browser modules, and a smoke test that boots the game server and runs two bots through a round. If a check fails, Claude gets the errors and up to two attempts to fix them.
+2. **Playing** (up to 4 min): the headless agent edits a copy of the game in `runtime/staging`. Everyone sees a live ticker of what it's reading and editing. The round ends the moment the AI finishes, so a quick feature means a short round; if the clock runs out first, the round goes into overtime until the AI is done. Rounds where nobody made a request run the full 4 minutes.
+3. **Checks**: every change must pass a syntax check, a link check of all browser modules, and a smoke test that boots the game server and runs two bots through a round. If a check fails, the AI gets the errors and up to two attempts to fix them.
 4. **Intermission**: round scores and the AI result are shown. A passing change is committed to `runtime/live`, the game server restarts, and every player's game reloads.
 5. **Safety net**: players' browsers report whether the new version boots cleanly. If it throws errors, or the server keeps crashing, the change is rolled back automatically.
 6. **Vote-outs**: any shipped feature can be removed again. Open **Patch notes** (top right) and hit *Vote out* on a
@@ -40,7 +42,7 @@ Open the URL, enter a name, and click **Start round** in the lobby.
    reverts that commit out of `runtime/live`, keeping everything built after it. The reverted code runs the same
    deploy checks, and if the game can't run without it (or later features are built on top of it), the removal is
    refused and nothing changes. Otherwise the server restarts and everyone's game reloads without the feature.
-7. **Retries**: if the AI never really got to run — the Claude account hit a usage limit, or the CLI died — the request isn't lost. It goes to the front of a queue and runs again in a later round (3 tries max), before anyone is asked for a new one. When the error names a reset time ("resets 12:10am"), the supervisor stops calling Claude until then and banks each round's request instead, up to 5. Changes that simply failed the deploy checks are not retried.
+7. **Retries**: if the AI never really got to run — the account hit a usage limit, or the CLI died — the request isn't lost. It goes to the front of a queue and runs again in a later round (3 tries max), before anyone is asked for a new one. When the error names a reset time ("resets 12:10am"), the supervisor stops calling the AI until then and banks each round's request instead, up to 5. Changes that simply failed the deploy checks are not retried.
 
 Every shipped feature is a git commit in `runtime/live` (`git -C runtime/live log`), and every vote-out is a revert
 commit on top. Patch notes are in-game (top right).
@@ -71,22 +73,60 @@ Environment variables:
 | `PROMPT_SECONDS` | 60 | Time the chosen player has to write a request |
 | `ROUND_SECONDS` | 240 | Round length cap. The round ends early as soon as the AI finishes; overtime continues past the cap until it does |
 | `INTERMISSION_SECONDS` | 12 | Results screen between rounds |
-| `AI_MODEL` | CLI default | Model passed to `claude --model` (e.g. `sonnet` for faster rounds) |
+| `AI_PROVIDER` | `claude` | Which agent implements requests: `claude` (Claude Code) or `codex` (OpenAI Codex, [untested](#using-codex-untested)) |
+| `AI_MODEL` | CLI default | Model passed to the agent CLI (`claude --model` / `codex --model`), e.g. `sonnet` for faster rounds |
 | `AI_TIMEOUT_SECONDS` | 900 | Hard limit per AI job, including fix attempts |
 | `AI_FIX_ATTEMPTS` | 2 | Retries when the automated checks fail |
 | `AI_MOCK` | off | `1` uses a fake AI that only changes the sky color |
+| `CLAUDE_BIN` | `claude` | Path to the Claude Code CLI |
+| `CODEX_BIN` | `codex` | Path to the Codex CLI |
 | `BOOT_CHECK_SECONDS` | 20 | How long to wait for browsers to confirm a deploy works |
 
 ## Layout
 
 ```
 supervisor/   stable process the AI never edits: round loop, proxy, AI jobs, checks, deploy/rollback, overlay UI
+  providers/  one module per agent CLI (claude.js, codex.js): how to spawn it, sandbox it, and read its event stream
 game/         the seed game (three.js client + Node server) and CLAUDE.md, the AI's guide to the codebase
+              (copied to AGENTS.md in staging when Codex is the provider)
 runtime/      created at startup: live/ (git repo that serves the game), staging/ (AI workspace), state.json, logs/
 ```
 
 The supervisor serves the page shell and overlay at `/`, loads the game in an iframe from `/play`, and proxies all game traffic to the game server child process.
 
+## Using Codex (untested)
+
+> [!NOTE]
+> **Codex support has not been tested.** It was written against the documented `codex exec` interface without a
+> Codex install to run it on. The flags, the JSONL event names, and `codex exec resume` are the parts most likely
+> to need adjusting; if a round fails, `runtime/logs/round-N-ai.log` and the CLI's stderr in the failure message are
+> where to look. Issues and PRs welcome.
+
+Install the [Codex CLI](https://github.com/openai/codex), log in (`codex login`), and start with:
+
+```bash
+AI_PROVIDER=codex npm start
+```
+
+What changes compared to Claude Code:
+
+- The supervisor runs `codex exec --json --sandbox workspace-write` per round, with network access off, and reads
+  Codex's JSONL events for the live ticker. Fix-up attempts use `codex exec resume`; if that fails, the errors are
+  sent to a fresh session instead (the edits are still on disk).
+- Codex reads `AGENTS.md` rather than `CLAUDE.md`, so each round the staging copy gets an `AGENTS.md` copy of
+  `game/CLAUDE.md` (excluded from git, so it never ends up in `runtime/live`). Keep editing `CLAUDE.md`.
+- Codex has no system-prompt flag, so the rules are prepended to the first prompt of each session.
+- **The sandbox is different.** Codex has no file tools; it works entirely through shell commands, and its shell can't
+  be turned off. Containment comes from the OS sandbox (Landlock/seccomp on Linux, Seatbelt on macOS): writes are
+  confined to `runtime/staging` and the network is blocked. Reads elsewhere on the machine are *not* blocked.
+  On WSL2 make sure the kernel supports Landlock (5.13+); if the sandbox can't engage, Codex should refuse to run
+  rather than run unconfined, but verify that on your setup before inviting anyone.
+- `AI_MODEL` is passed as `codex --model`. The ticker shows token counts instead of dollar cost.
+
 ## A note on trust
 
-Players' prompts go to Claude Code running on your machine, with your Claude account. The AI job runs in `runtime/staging` with shell, web, and notebook tools disabled. Claude Code blocks reads and writes outside that directory in this mode. Even so, only host games for people you trust, and remember that every round is a Claude Code session that counts against your usage.
+Players' prompts go to a coding agent running on your machine, with your account. With Claude Code (the default), the
+AI job runs in `runtime/staging` with shell, web, and notebook tools disabled, and Claude Code blocks reads and writes
+outside that directory in this mode. With Codex, the agent has a shell, and it is the OS sandbox that keeps writes
+inside `runtime/staging` and the network off (see above). Either way, only host games for people you trust, and
+remember that every round is an agent session that counts against your usage.
