@@ -7,6 +7,18 @@ Claude Code implements it while everyone plays that round, and the change goes l
 
 Requirements: Node.js 20+ and the [Claude Code](https://claude.com/claude-code) CLI, logged in (`claude` on your PATH).
 
+> [!WARNING]
+> ## ⚠️ Read this before you host
+>
+> **Every round runs Claude Code on *your* machine, with *your* Claude account, on a prompt written by whoever you invited.**
+>
+> - Each round is a real Claude Code session and **counts against your usage limits**.
+> - Players type whatever they want into the prompt box, and that text goes straight to the AI.
+> - The AI is sandboxed to `runtime/staging` with shell, web, and notebook tools disabled — but it is still an
+>   LLM running on your hardware at a stranger's request.
+>
+> **Only host games for people you trust.** Full details in [A note on trust](#a-note-on-trust).
+
 ```bash
 npm install
 npm start            # http://localhost:3000
