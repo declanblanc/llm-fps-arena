@@ -1,6 +1,8 @@
 // Keyboard + mouse state with pointer lock. Mouse buttons appear as 'Mouse0' / 'Mouse2' key codes,
 // wheel as 'WheelUp' / 'WheelDown' (press-only).
 
+const DEFAULT_SENSITIVITY = 0.0022; // radians per pixel; shown to players as 1.00
+
 export class Input {
   constructor(canvas) {
     this.canvas = canvas;
@@ -11,7 +13,7 @@ export class Input {
     this.locked = false;
     this.enabled = true;
     this.onLockChange = () => {};
-    let sens = 0.0022;
+    let sens = DEFAULT_SENSITIVITY;
     try {
       sens = Number(localStorage.getItem('arena.sens')) || sens;
     } catch {}
@@ -50,6 +52,18 @@ export class Input {
       if (!this.locked) this.held.clear();
       this.onLockChange(this.locked);
     });
+  }
+
+  // Sensitivity as players see it: a multiple of the default.
+  get sensitivityScale() {
+    return this.sensitivity / DEFAULT_SENSITIVITY;
+  }
+
+  set sensitivityScale(scale) {
+    this.sensitivity = scale * DEFAULT_SENSITIVITY;
+    try {
+      localStorage.setItem('arena.sens', String(this.sensitivity));
+    } catch {}
   }
 
   requestLock() {

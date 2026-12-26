@@ -163,6 +163,17 @@ addEventListener('click', () => {
   if (!input.locked && !hud.chatOpen) input.requestLock();
 });
 
+const sensSlider = document.getElementById('sens-slider');
+const sensValue = document.getElementById('sens-value');
+sensSlider.value = input.sensitivityScale;
+sensValue.textContent = input.sensitivityScale.toFixed(2);
+sensSlider.addEventListener('input', () => {
+  input.sensitivityScale = Number(sensSlider.value);
+  sensValue.textContent = input.sensitivityScale.toFixed(2);
+});
+sensSlider.addEventListener('change', () => sensSlider.blur()); // so game keys don't move the slider
+document.getElementById('sens').addEventListener('click', (e) => e.stopPropagation()); // adjusting isn't "click to play"
+
 input.onLockChange = (locked) => hud.setClickToPlay(!locked);
 
 addEventListener('keydown', (e) => {
