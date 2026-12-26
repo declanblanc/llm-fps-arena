@@ -157,7 +157,7 @@ export class GameRoom {
       killer: killer?.id ?? null,
       killerName: killer?.name ?? '',
       victim: victim.id,
-      victimName: "Nick, probably",
+      victimName: victim.name,
       weapon: weaponId,
       head,
       streak: killer?.streak ?? 0,
