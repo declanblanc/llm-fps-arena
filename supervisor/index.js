@@ -3,6 +3,7 @@
 // Proxies all game traffic to the game server child process.
 
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -713,7 +714,19 @@ metaWss.on('connection', (ws) => {
 
 // ---------- boot ----------
 
+// Fails if something (usually another copy of the arena) already holds the port.
+function assertPortFree(port, host) {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', (err) => reject(err.code === 'EADDRINUSE' ? new Error(`Port ${port} is already in use. Is the arena already running?`) : err));
+    probe.listen(port, host, () => probe.close(resolve));
+  });
+}
+
 async function main() {
+  // Check before touching live code: a taken port must never look like broken code and trigger a rollback.
+  await assertPortFree(config.port, '0.0.0.0');
+  await assertPortFree(config.gamePort, '127.0.0.1');
   await ensureLive();
   state = loadState();
 
@@ -724,6 +737,7 @@ async function main() {
       break;
     } catch (err) {
       console.error(`[boot] game server failed to start: ${err.message}`);
+      if (err.message.includes('EADDRINUSE')) throw err; // not the code's fault
       const count = Number(await git(paths.live, 'rev-list', '--count', 'HEAD'));
       if (count <= 1 || attempt >= 5) throw err;
       console.error('[boot] rolling live code back one commit');
