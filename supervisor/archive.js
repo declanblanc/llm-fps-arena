@@ -14,7 +14,7 @@ const exists = (p) => fs.access(p).then(() => true, () => false);
 // The logs that belong to a game, as opposed to the supervisor's and the tunnel's own.
 async function gameLogs(dir) {
   const names = await fs.readdir(dir).catch(() => []);
-  return names.filter((f) => f === 'game.log' || f === 'rounds.jsonl' || /^round-\d+-ai\.log$/.test(f));
+  return names.filter((f) => f === 'game.log' || f === 'game.old.log' || f === 'rounds.jsonl' || /^round-\d+-ai\.log$/.test(f));
 }
 
 export async function clearGameLogs() {

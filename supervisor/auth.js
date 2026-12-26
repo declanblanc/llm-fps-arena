@@ -2,6 +2,7 @@
 // A correct password sets a cookie derived from it, so changing the password signs everyone out.
 
 import crypto from 'node:crypto';
+import { log } from './log.js';
 
 const COOKIE = 'arena_auth';
 const LOGIN_PATH = '/__login';
@@ -35,6 +36,7 @@ function recordFail(address) {
   const f = fails.get(address) ?? { count: 0, resetAt: Date.now() + FAIL_WINDOW_MS };
   f.count++;
   fails.set(address, f);
+  log('auth', `wrong password from ${address} (${f.count}/${MAX_FAILS})${f.count >= MAX_FAILS ? ', locked out for up to 10 minutes' : ''}`);
 }
 
 // True if the request may proceed. Also removes our cookie so it never reaches the game server.

@@ -4,7 +4,10 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
+import { CappedLog } from './log.js';
 import { forkGame } from './sandbox.js';
+
+const MAX_LOG_BYTES = 5 * 1024 * 1024;
 
 // The maps a game server announces in its `ready` message. That code is AI-editable, so take nothing for granted.
 export function readMaps(msg) {
@@ -33,9 +36,9 @@ export class GameProcess extends EventEmitter {
 
   // Call again after the log file has been removed, to start a new one.
   openLog() {
-    this.logStream?.end();
-    fs.mkdirSync(config.paths.logs, { recursive: true });
-    this.logStream = fs.createWriteStream(path.join(config.paths.logs, 'game.log'), { flags: 'a' });
+    const { logs } = config.paths;
+    fs.mkdirSync(logs, { recursive: true });
+    this.log = new CappedLog(path.join(logs, 'game.log'), path.join(logs, 'game.old.log'), MAX_LOG_BYTES);
   }
 
   start() {
@@ -49,7 +52,7 @@ export class GameProcess extends EventEmitter {
       const onData = (d) => {
         const text = d.toString();
         this.output = (this.output + text).slice(-8000);
-        this.logStream.write(text);
+        this.log.write(text);
         process.stdout.write(text.replace(/^(?=.)/gm, '  | '));
       };
       child.stdout.on('data', onData);

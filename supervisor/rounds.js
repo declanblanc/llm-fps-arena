@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { AiJob, classifyFailure } from './ai.js';
 import { cleanName } from './clients.js';
 import { config } from './config.js';
+import { duration, log } from './log.js';
 
 const MAX_QUEUE = 5;
 const MAX_ATTEMPTS = 3;
@@ -14,6 +15,7 @@ export class Rounds extends EventEmitter {
     Object.assign(this, { store, clients, game, releases, usage });
     this.phase = 'lobby';
     this.endsAt = null;
+    this.startedAt = 0;
     this.overtime = false;
     this.prompter = null;
     this.passed = new Set();
@@ -49,7 +51,7 @@ export class Rounds extends EventEmitter {
     this.phase = phase;
     this.endsAt = seconds ? Date.now() + seconds * 1000 : null;
     this.game.setPhase(phase, this.store.state.round);
-    console.log(`[round] phase=${phase} round=${this.store.state.round}`);
+    log('round', `phase=${phase} round=${this.store.state.round}`);
     this.changed();
   }
 
@@ -128,6 +130,7 @@ export class Rounds extends EventEmitter {
   play(asked) {
     const { store, clients } = this;
     store.state.round++;
+    this.startedAt = Date.now();
     this.prompter = null;
     this.overtime = false;
     this.job = null;
@@ -149,7 +152,7 @@ export class Rounds extends EventEmitter {
     store.save();
     this.setPhase('playing', config.roundSeconds);
     this.after(config.roundSeconds, () => {
-      if (!this.job || this.job.result) return this.end();
+      if (!this.job || this.job.result) return this.end('time');
       this.overtime = true;
       this.endsAt = null;
       clients.toast('Time! Overtime until the AI finishes its feature.');
@@ -168,8 +171,8 @@ export class Rounds extends EventEmitter {
       const { retryAfter } = result.ok ? {} : classifyFailure(result.error);
       if (retryAfter) this.usage.hitLimit(retryAfter);
       else this.usage.refresh();
-      console.log(`[ai] round ${job.round} done ok=${result.ok} ${result.ok ? result.summary : result.error.split('\n')[0]}`);
-      if (this.job === job && this.overtime) return this.end();
+      log('ai', `round ${job.round} done ok=${result.ok} ${result.ok ? result.summary : result.error.split('\n')[0]}`);
+      if (this.job === job && this.overtime) return this.end('overtime');
       if (this.job === job && this.canEndEarly()) this.clients.toast('The AI is done! Press F9 to vote to end the round and play the new version now.', 'good');
       this.changed();
     });
@@ -182,19 +185,21 @@ export class Rounds extends EventEmitter {
 
   // ---------- between rounds ----------
 
-  async end() {
+  async end(reason) {
     if (this.phase !== 'playing') return;
     if (this.usage.blockedUntil) this.usage.refresh();
     const { job, request } = this;
     const result = job?.result ?? null;
     this.overtime = false;
-    this.last = {
+    const last = {
       round: this.store.state.round,
       scores: null,
       request,
       ai: result ? { ok: result.ok, summary: result.summary, error: result.error } : null,
       deploy: result?.ok ? 'deploying' : null,
     };
+    this.last = last;
+    const lasted = duration(Date.now() - this.startedAt);
     const results = new Promise((resolve) => {
       this.onResults = resolve;
       setTimeout(resolve, RESULTS_TIMEOUT_MS);
@@ -203,6 +208,8 @@ export class Rounds extends EventEmitter {
     this.after(config.intermissionSeconds, () => this.next());
     await results;
     this.onResults = null;
+    const scores = last.scores?.map((s) => `${s.name} ${s.kills}/${s.deaths}`).join(', ');
+    log('round', `${last.round} ended by ${reason} after ${lasted}, kills/deaths: ${scores || 'none reported'}`);
 
     this.job = null;
     this.request = null;

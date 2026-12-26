@@ -3,6 +3,7 @@ import { archiveGame, clearGameLogs, deleteArchive, dropPrevious, swapBack, swap
 import { validate } from './checks.js';
 import { config } from './config.js';
 import { git, liveHas, liveHead, promote, revertCommit, rollbackTo, seedGame } from './deploy.js';
+import { log } from './log.js';
 
 const { paths } = config;
 const BOOT_CHECK_EXTENSIONS = 2;
@@ -125,6 +126,8 @@ export class Releases extends EventEmitter {
     const change = store.addChange({ ...request, ok: true, summary: result.summary, files, stat, sha });
     store.state.lastDeploy = { sha, prevSha };
     this.failures = [];
+    const cost = Number.isFinite(result.costUsd) ? `, $${result.costUsd.toFixed(2)}` : '';
+    log('deploy', `round ${request.round} live: "${request.prompt}" (AI ${result.seconds}s${cost})`);
     return { change };
   }
 
@@ -146,7 +149,7 @@ export class Releases extends EventEmitter {
     const bad = reports.filter((r) => !r.ok);
     const good = reports.length - bad.length;
     const nobodyLoaded = this.clients.players().length > 0 && !reports.length;
-    console.log(`[boot] deploy ${check.id}: ${good} ok, ${bad.length} errors${nobodyLoaded ? ', no reports' : ''}`);
+    log('boot', `round ${change.round}: ${good} ok, ${bad.length} errors${nobodyLoaded ? ', no reports' : ''}`);
     if (check.cancelled) return;
     if ((bad.length && bad.length >= good) || nobodyLoaded) {
       const error = bad[0]?.error || 'the game page never finished loading';
@@ -158,7 +161,7 @@ export class Releases extends EventEmitter {
     const check = this.bootCheck;
     if (!check || msg.deployId !== this.deployId) return;
     check.reports.set(client.clientId, { ok: !!msg.ok, error: String(msg.error || '').slice(0, 500) });
-    if (!msg.ok) console.log(`[boot] ${client.name} reported error: ${msg.error}`);
+    if (!msg.ok) log('boot', `${client.name} reported error: ${msg.error}`);
     if (check.reports.size >= this.clients.players().length) check.finish();
   }
 

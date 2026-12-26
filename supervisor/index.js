@@ -1,10 +1,11 @@
 import os from 'node:os';
 import { authEnabled } from './auth.js';
-import { Clients, cleanName, send } from './clients.js';
+import { Clients, send } from './clients.js';
 import { config } from './config.js';
 import { ensureLive } from './deploy.js';
 import { GameProcess } from './gameProcess.js';
 import { createServer } from './http.js';
+import { log } from './log.js';
 import { assertPortFree } from './ports.js';
 import { Releases } from './releases.js';
 import { Rounds } from './rounds.js';
@@ -77,7 +78,7 @@ for (const source of [releases, rounds, votes]) source.on('change', pushState);
 
 const actions = {
   setName(client, msg) {
-    client.name = cleanName(msg.name);
+    clients.rename(client, msg.name);
     pushState();
   },
   start() {
@@ -129,7 +130,8 @@ async function main() {
   });
 }
 
-async function shutdown() {
+async function shutdown(signal) {
+  log('arena', `stopping (${signal}), ${clients.players().length} online`);
   rounds.job?.cancel('Supervisor shutting down');
   await game.close();
   process.exit(0);

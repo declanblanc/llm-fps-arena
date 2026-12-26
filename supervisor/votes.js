@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { config } from './config.js';
+import { log } from './log.js';
 
 const JOIN_MS = 60000;
 const EMPTY_MS = 15000;
@@ -95,7 +96,7 @@ export class Votes extends EventEmitter {
   }
 
   settleSkip() {
-    if (this.rounds.canEndEarly() && !this.releases.removing && this.present(this.skip).length >= this.clients.majority()) this.rounds.end();
+    if (this.rounds.canEndEarly() && !this.releases.removing && this.present(this.skip).length >= this.clients.majority()) this.rounds.end('vote');
   }
 
   // ---------- resetting the whole game ----------
@@ -138,7 +139,7 @@ export class Votes extends EventEmitter {
     if (!vote || this.clients.players().length) return;
     setTimeout(() => {
       if (this.reset !== vote || this.clients.players().length) return;
-      console.log('[reset] called off: everyone left');
+      log('reset', 'called off: everyone left');
       this.stopReset();
     }, EMPTY_MS);
   }

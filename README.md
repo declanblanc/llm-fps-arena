@@ -72,6 +72,15 @@ so nothing is lost either way. Stop the arena before a reset or a restore; both 
 
 Archives are on the same disk as the game, so copy them elsewhere if you want a real backup.
 
+## Logs
+
+The supervisor prints one line per event: players joining and leaving, rounds and scores, requests, deploys, votes, crashes
+and wrong passwords (with the visitor's IP address). Under systemd that goes to the journal: `npm run logs` follows it if the
+service is called `llm-arena`. With `npm run share` it's in `runtime/logs/supervisor.log`.
+
+`runtime/logs/game.log` has the game server's own output. At 5 MB it moves to `game.old.log`, replacing the previous one.
+`runtime/logs/round-N-ai.log` has what the AI did in each round.
+
 ## Patch history
 
 `runtime/logs/rounds.jsonl` has one line per AI request: whether it worked, how long it took, tokens, cost, files read and
@@ -150,7 +159,7 @@ supervisor/   stable process the AI never edits: round loop, proxy, AI jobs, che
   rounds.js   the round loop, requests and the AI job      votes.js     removing features, ending rounds early, resets
   releases.js everything that changes or restarts the live game, one operation at a time
   clients.js  overlay connections and player identity      store.js     what's saved in state.json
-  http.js     pages, files and the proxy to the game
+  http.js     pages, files and the proxy to the game       log.js       event lines and the size-capped game log
   providers/  one module per agent CLI (claude.js, codex.js): how to spawn it, sandbox it, and read its event stream
 game/         the seed game (three.js client + Node server) and CLAUDE.md, the AI's guide to the codebase.
               Features go in client/features/ and server/features/, which are loaded automatically

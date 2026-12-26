@@ -80,7 +80,7 @@ describe('releases', { concurrency: true }, () => {
     await crash(arena);
     const { deployId } = await alice.waitFor('reloadGame', (m) => m.reason === 'restart');
     alice.send({ type: 'boot', deployId, ok: true });
-    await until(() => /\[boot\] deploy \d+: /.test(arena.output()), 'the boot check');
+    await until(() => /\[boot\] round \d+: /.test(arena.output()), 'the boot check');
     assert.match(arena.output(), /1 ok, 0 errors/);
   });
 

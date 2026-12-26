@@ -187,6 +187,7 @@ export class AiJob extends EventEmitter {
     } finally {
       clearTimeout(timer);
     }
+    Object.assign(this.result, { seconds: Math.round((Date.now() - this.startedAt) / 1000), costUsd: this.metrics.costUsd });
     await this.recordMetrics();
     this.emit('done', this.result);
     return this.result;
@@ -198,7 +199,7 @@ export class AiJob extends EventEmitter {
       round: this.round,
       ok: this.result.ok,
       error: this.result.error?.split('\n')[0],
-      seconds: Math.round((Date.now() - this.startedAt) / 1000),
+      seconds: this.result.seconds,
       ...this.metrics,
       filesRead: [...this.filesRead],
       filesEdited: [...this.filesTouched],

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { duration, log } from './log.js';
 
 const DEPARTURE_GRACE_MS = 4000;
 const HEARTBEAT_MS = 30000;
@@ -16,6 +17,7 @@ export class Clients extends EventEmitter {
   constructor() {
     super();
     this.all = new Set();
+    this.arrivals = new Map(); // clientId -> when they came, kept through short reconnects
   }
 
   start() {
@@ -38,7 +40,7 @@ export class Clients extends EventEmitter {
   }
 
   toast(text, kind = 'info') {
-    console.log(`[toast] ${text}`);
+    log('toast', text);
     this.broadcast({ type: 'toast', text, kind });
   }
 
@@ -54,7 +56,9 @@ export class Clients extends EventEmitter {
       this.all.delete(client);
       this.emit('disconnect', client);
       setTimeout(() => {
-        if (!this.players().some((p) => p.clientId === client.clientId)) this.emit('leave', client);
+        if (this.players().some((p) => p.clientId === client.clientId)) return;
+        this.logLeave(client);
+        this.emit('leave', client);
       }, DEPARTURE_GRACE_MS);
     });
   }
@@ -70,11 +74,30 @@ export class Clients extends EventEmitter {
     if (msg.type === 'hello') {
       client.clientId = publicId(msg.clientId);
       client.name = cleanName(msg.name);
+      this.logJoin(client);
       send(client, { type: 'you', clientId: client.clientId });
       this.emit('join', client);
     } else if (client.clientId) {
       this.emit('message', client, msg);
     }
+  }
+
+  logJoin({ clientId, name }) {
+    if (this.arrivals.has(clientId)) return;
+    this.arrivals.set(clientId, Date.now());
+    log('player', `${name} joined (${this.players().length} online)`);
+  }
+
+  logLeave({ clientId, name }) {
+    const arrived = this.arrivals.get(clientId);
+    if (!this.arrivals.delete(clientId)) return;
+    log('player', `${name} left after ${duration(Date.now() - arrived)} (${this.players().length} online)`);
+  }
+
+  rename(client, name) {
+    const before = client.name;
+    client.name = cleanName(name);
+    if (client.name !== before) log('player', `${before} is now called ${client.name}`);
   }
 
   dropDead() {
