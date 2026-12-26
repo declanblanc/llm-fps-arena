@@ -6,11 +6,15 @@ cd "$(dirname "$0")/.."
 PORT="${PORT:-3000}"
 mkdir -p runtime/logs
 
+detached() {
+  if command -v setsid > /dev/null; then exec nohup setsid "$@"; else exec nohup "$@"; fi
+}
+
 if curl -sf -o /dev/null "http://localhost:$PORT/"; then
   echo "Game already running on port $PORT."
 else
   echo "Starting the game..."
-  nohup setsid node supervisor/index.js >> runtime/logs/supervisor.log 2>&1 < /dev/null &
+  detached node supervisor/index.js >> runtime/logs/supervisor.log 2>&1 < /dev/null &
   echo $! > runtime/supervisor.pid
   for _ in $(seq 1 60); do curl -sf -o /dev/null "http://localhost:$PORT/" && break; sleep 0.5; done
   curl -sf -o /dev/null "http://localhost:$PORT/" || { echo "Game failed to start. See runtime/logs/supervisor.log"; exit 1; }
@@ -19,7 +23,13 @@ fi
 if ! command -v cloudflared > /dev/null; then
   echo "Installing cloudflared to ~/.local/bin..."
   mkdir -p "$HOME/.local/bin"
-  curl -fsSL -o "$HOME/.local/bin/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+  case "$(uname -m)" in arm64 | aarch64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
+  RELEASE=https://github.com/cloudflare/cloudflared/releases/latest/download
+  if [ "$(uname -s)" = Darwin ]; then
+    curl -fsSL "$RELEASE/cloudflared-darwin-$ARCH.tgz" | tar -xz -C "$HOME/.local/bin" cloudflared
+  else
+    curl -fsSL -o "$HOME/.local/bin/cloudflared" "$RELEASE/cloudflared-linux-$ARCH"
+  fi
   chmod +x "$HOME/.local/bin/cloudflared"
   export PATH="$HOME/.local/bin:$PATH"
 fi
@@ -29,7 +39,7 @@ if [ -f runtime/tunnel.pid ] && kill -0 "$(cat runtime/tunnel.pid)" 2> /dev/null
   sleep 1
 fi
 : > runtime/logs/tunnel.log
-nohup setsid cloudflared tunnel --no-autoupdate --url "http://localhost:$PORT" >> runtime/logs/tunnel.log 2>&1 < /dev/null &
+detached cloudflared tunnel --no-autoupdate --url "http://localhost:$PORT" >> runtime/logs/tunnel.log 2>&1 < /dev/null &
 echo $! > runtime/tunnel.pid
 
 URL=""
