@@ -1,5 +1,7 @@
 // Tiny synthesized sound effects (no audio files). Call sfx.unlock() from a user gesture first.
 
+import { WEAPONS } from '../shared/weapons.js';
+
 let ctx = null;
 let master = null;
 let noiseBuf = null;
@@ -50,20 +52,15 @@ function tone({ freq = 440, to = null, dur = 0.1, gain = 0.3, type = 'square', a
 }
 
 export const sfx = {
+  tone,
+  noise,
   unlock() {
     if (ensure() && ctx.state === 'suspended') ctx.resume();
   },
   shoot(weaponId, volume = 1) {
-    if (weaponId === 'sniper') {
-      noise({ dur: 0.45, freq: 900, gain: 0.9, volume });
-      tone({ freq: 120, to: 40, dur: 0.3, gain: 0.5, type: 'sine', volume });
-    } else if (weaponId === 'shotgun') {
-      noise({ dur: 0.35, freq: 700, gain: 1, volume });
-      tone({ freq: 90, to: 35, dur: 0.25, gain: 0.5, type: 'sine', volume });
-    } else {
-      noise({ dur: 0.12, freq: 1800, gain: 0.55, volume });
-      tone({ freq: 180, to: 60, dur: 0.08, gain: 0.25, type: 'triangle', volume });
-    }
+    const sound = (WEAPONS[weaponId] ?? WEAPONS.rifle).sound ?? WEAPONS.rifle.sound;
+    if (sound.noise) noise({ ...sound.noise, volume });
+    if (sound.tone) tone({ ...sound.tone, volume });
   },
   hit(head) {
     tone({ freq: head ? 1600 : 1100, dur: 0.06, gain: 0.25, type: 'square' });

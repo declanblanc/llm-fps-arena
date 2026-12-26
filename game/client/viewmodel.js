@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { MOVE } from '../shared/constants.js';
 import { WEAPONS } from '../shared/weapons.js';
 import { MAP } from '../shared/map.js';
 import { raycastBoxes } from '../shared/raycast.js';
@@ -246,7 +247,7 @@ export class ViewModel {
     this.cycleT = 0;
     this.flash.position.set(...this.parts.muzzle);
     this.flash.rotation.z = Math.random() * Math.PI;
-    this.flash.scale.setScalar((0.75 + Math.random() * 0.5) * (this.current === 'rifle' ? 0.8 : 1.4));
+    this.flash.scale.setScalar((0.75 + Math.random() * 0.5) * (WEAPONS[this.current].flashScale ?? 1));
   }
 
   // opts: { speed, onGround, ads (0..1), reload (0..1 or null), lookDX, lookDY, scope (0..1), hidden }
@@ -260,12 +261,12 @@ export class ViewModel {
     this.kickRoll *= decay;
     this.switchT = Math.max(0, this.switchT - dt * 3.6);
     this.flashTime -= dt;
-    this.cycleT = Math.min(1, this.cycleT + dt / (id === 'sniper' ? 0.95 : id === 'shotgun' ? 0.6 : 0.09));
+    this.cycleT = Math.min(1, this.cycleT + dt / (WEAPONS[id].cycleTime ?? 0.09));
     this.flash.visible = this.flashTime > 0;
     this.flashLight.intensity = this.flashTime > 0 ? 2.2 : 0;
 
     const ads = smooth(opts.ads);
-    const moving = opts.onGround ? Math.min(opts.speed / 7.5, 1.3) : 0;
+    const moving = opts.onGround ? Math.min(opts.speed / MOVE.walkSpeed, 1.3) : 0;
     this.bobT += dt * (2 + moving * 8.5);
     const bobAmt = moving * (1 - ads * 0.92);
     const bobX = Math.sin(this.bobT) * 0.0085 * bobAmt;
@@ -289,7 +290,7 @@ export class ViewModel {
       const reach = r === null ? 0 : smooth(Math.min(1, r / 0.14)) * smooth(Math.min(1, Math.max(0, (1 - r) / 0.2)));
       rig.left.position.lerpVectors(rig.leftHome, tmpV.set(0, -0.13 - 0.3 * o, -0.07 + 0.04 * o), reach);
     } else if (r !== null) {
-      const load = Math.abs(Math.sin(r * Math.PI * (id === 'shotgun' ? 5 : 3)));
+      const load = Math.abs(Math.sin(r * Math.PI * (WEAPONS[id].reloadPulses ?? 3)));
       rig.left.position.lerpVectors(rig.leftHome, tmpV.set(0, -0.06 - 0.1 * load, -0.06), tilt);
     } else rig.left.position.copy(rig.leftHome);
 

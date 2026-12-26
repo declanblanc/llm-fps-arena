@@ -11,7 +11,6 @@ export function createMoveState(pos = [0, 0, 0]) {
     crouching: false,
     slideTime: 0,
     slideCooldown: 0,
-    jumpHeld: false,
   };
 }
 
