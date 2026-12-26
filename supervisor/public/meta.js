@@ -227,8 +227,7 @@ function updateClock() {
         label = `ROUND ${s.round} · OVERTIME, AI still coding`;
         cd = '';
       } else if (s.job && s.job.status !== 'ready' && s.job.status !== 'failed') {
-        // The round ends the moment the AI ships, so the countdown is only a cap.
-        label = `ROUND ${s.round} · ENDS WHEN THE AI SHIPS`;
+        label = `ROUND ${s.round} · AI IS CODING`;
       } else {
         label = `ROUND ${s.round}`;
       }
@@ -266,6 +265,13 @@ function renderTicker() {
     .map((e) => `<div class="lg ${esc(e.kind)}"><i>${LOG_ICON[e.kind] || '·'}</i>${esc(e.text)}</div>`)
     .join('');
   $('tk-files').textContent = s.job?.files?.length ? `Touched: ${s.job.files.join(', ')}` : '';
+  $('tk-skip').hidden = !s.skipVote;
+  if (s.skipVote) {
+    const voted = s.skipVote.voters.includes(clientId);
+    $('skip-btn').textContent = voted ? '✓ Voted to end round (F9)' : 'End round now (F9)';
+    $('skip-btn').classList.toggle('on', voted);
+    $('skip-count').textContent = `${s.skipVote.voters.length}/${s.votesNeeded} votes`;
+  }
 }
 
 function renderIntermission() {
@@ -399,6 +405,22 @@ $('prompt-text').addEventListener('keydown', (e) => {
     e.preventDefault();
     submitPrompt();
   }
+});
+// F9 as well as the button, because the game holds the mouse while you play. Key presses go to the game's iframe,
+// so listen there too, again after every reload.
+const voteSkip = () => send({ type: 'voteSkip' });
+function onVoteKey(e) {
+  if (e.code !== 'F9' || !state?.skipVote) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (!e.repeat) voteSkip();
+}
+$('skip-btn').onclick = voteSkip;
+addEventListener('keydown', onVoteKey, true);
+frame.addEventListener('load', () => {
+  try {
+    frame.contentWindow.addEventListener('keydown', onVoteKey, true);
+  } catch {}
 });
 $('start-btn').onclick = () => send({ type: 'start' });
 $('notes-btn').onclick = () => {

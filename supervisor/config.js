@@ -9,7 +9,7 @@ export const config = {
   port: num('PORT', 3000),
   gamePort: num('GAME_PORT', 4100),
   promptSeconds: num('PROMPT_SECONDS', 60),
-  roundSeconds: num('ROUND_SECONDS', 240),
+  roundSeconds: num('ROUND_SECONDS', 300),
   intermissionSeconds: num('INTERMISSION_SECONDS', 12),
   bootCheckSeconds: num('BOOT_CHECK_SECONDS', 20),
   aiTimeoutSeconds: num('AI_TIMEOUT_SECONDS', 900),

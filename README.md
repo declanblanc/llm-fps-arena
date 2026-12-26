@@ -33,7 +33,7 @@ Open the URL, enter a name, and click **Start round** in the lobby.
 ## How a round works
 
 1. **Prompting** (60s): the connected player with the fewest requests so far is asked to describe a feature. They can pass, and it moves to the next player.
-2. **Playing** (up to 4 min): the headless agent edits a copy of the game in `runtime/staging`. Everyone sees a live ticker of what it's reading and editing. The round ends the moment the AI finishes, so a quick feature means a short round; if the clock runs out first, the round goes into overtime until the AI is done. Rounds where nobody made a request run the full 4 minutes.
+2. **Playing** (5 min): the headless agent edits a copy of the game in `runtime/staging`. Everyone sees a live ticker of what it's reading and editing. If the AI finishes sooner, players can vote to end the round and play the change right away: press F9 or click *End round now* in the AI panel. It takes a majority of the connected players; without one, the round runs its full 5 minutes. If the clock runs out first, the round goes into overtime until the AI is done.
 3. **Checks**: every change must pass a syntax check, a link check of all browser modules, and a smoke test that boots the game server and runs two bots through a round. If a check fails, the AI gets the errors and up to two attempts to fix them.
 4. **Intermission**: round scores and the AI result are shown. A passing change is committed to `runtime/live`, the game server restarts, and every player's game reloads.
 5. **Safety net**: players' browsers report whether the new version boots cleanly. If it throws errors, or the server keeps crashing, the change is rolled back automatically.
@@ -50,7 +50,7 @@ commit on top. Patch notes are in-game (top right).
 ## Controls
 
 WASD move · Space jump (hold to bunny hop) · Shift/C crouch (slide while running) · 1/2/3 or mouse wheel to switch weapons
-LMB shoot · RMB aim/scope · R reload · Tab scoreboard · T chat · F8 graphics quality · Esc free the mouse
+LMB shoot · RMB aim/scope · R reload · Tab scoreboard · T chat · F8 graphics quality · F9 vote to end the round (once the AI is done) · Esc free the mouse
 
 ## Graphics
 
@@ -83,7 +83,7 @@ Environment variables:
 | `PORT` | 3000 | Public port |
 | `ARENA_PASSWORD` | none | Shared password players must enter before they can see or join the game |
 | `PROMPT_SECONDS` | 60 | Time the chosen player has to write a request |
-| `ROUND_SECONDS` | 240 | Round length cap. The round ends early as soon as the AI finishes; overtime continues past the cap until it does |
+| `ROUND_SECONDS` | 300 | Round length. Players can vote to end it early once the AI's change is ready; if the AI is still working when time is up, overtime runs until it finishes |
 | `INTERMISSION_SECONDS` | 12 | Results screen between rounds |
 | `AI_PROVIDER` | `claude` | Which agent implements requests: `claude` (Claude Code) or `codex` (OpenAI Codex, [untested](#using-codex-untested)) |
 | `AI_MODEL` | CLI default | Model passed to the agent CLI (`claude --model` / `codex --model`), e.g. `sonnet` for faster rounds |

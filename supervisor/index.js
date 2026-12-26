@@ -62,6 +62,7 @@ let lastDeploy = null;
 let crashTimes = [];
 let resultsWaiter = null;
 const votes = new Map(); // sha of a shipped change -> Set of clientIds voting to remove it
+const skipVotes = new Set(); // clientIds voting to end this round early, once the AI's change is ready
 let removing = null; // { sha, round } while a vote-out is being applied
 
 const game = new GameProcess();
@@ -178,6 +179,35 @@ function checkVotes() {
   }
 }
 
+// ---------- vote to end the round early ----------
+// Once the AI's change is ready to ship, a majority of the connected players can end the round to play it right away.
+
+const canSkip = () => phase === 'playing' && !!job?.result?.ok;
+
+function skipTally() {
+  return connectedPlayers().filter((p) => skipVotes.has(p.clientId)).length;
+}
+
+function toggleSkipVote(client) {
+  if (!client.clientId || !canSkip()) return;
+  if (!skipVotes.delete(client.clientId)) {
+    skipVotes.add(client.clientId);
+    const count = skipTally();
+    const needed = votesNeeded();
+    toast(count >= needed
+      ? `${client.name} cast the deciding vote to end the round. Here comes the new version!`
+      : `${client.name} voted to end the round and play the new version (${count}/${needed}). Press F9 to vote.`);
+  }
+  pushState();
+  checkSkipVote();
+}
+
+// Also called when someone leaves, which can push the vote over the line. Waits for a vote-out in progress, because
+// ending the round deploys to the same git repo.
+function checkSkipVote() {
+  if (canSkip() && !removing && skipVotes.size && skipTally() >= votesNeeded()) endRound();
+}
+
 async function removeFeature(entry) {
   if (removing) return;
   removing = { sha: entry.sha, round: entry.round };
@@ -244,6 +274,7 @@ async function removeFeature(entry) {
   } finally {
     removing = null;
     pushState();
+    checkSkipVote();
   }
 }
 
@@ -269,6 +300,7 @@ function publicState() {
     changelog: state.changelog.slice(-40),
     votes: [...votes].map(([sha, voters]) => ({ sha, voters: [...voters] })),
     votesNeeded: votesNeeded(),
+    skipVote: canSkip() ? { voters: connectedPlayers().map((p) => p.clientId).filter((id) => skipVotes.has(id)) } : null,
     removing,
     leaderboard: board,
     settings: { promptSeconds: config.promptSeconds, roundSeconds: config.roundSeconds, mock: config.aiMock },
@@ -340,6 +372,7 @@ function startRound(promptText, queued = null) {
   const requester = queued?.requester ?? prompter?.name ?? null;
   prompter = null;
   overtime = false;
+  skipVotes.clear();
   job = null;
   currentRequest = null;
 
@@ -369,9 +402,10 @@ function startRound(promptText, queued = null) {
     j.on('status', () => pushState());
     j.on('done', (result) => {
       console.log(`[ai] round ${j.round} done ok=${result.ok} ${result.ok ? result.summary : result.error.split('\n')[0]}`);
-      // The AI finishing is what ends the round: no point playing out a timer with nothing being built.
-      if (phase === 'playing' && job === j) endRound();
-      else pushState();
+      // Overtime is only waiting on the AI, so it ends here. Otherwise the round plays on unless players vote to end it.
+      if (phase === 'playing' && job === j && overtime) return endRound();
+      if (job === j && canSkip()) toast('The AI is done! Press F9 to vote to end the round and play the new version now.', 'good');
+      pushState();
     });
     const waitFor = deployCheck?.promise ?? Promise.resolve();
     waitFor.then(() => j.run());
@@ -701,6 +735,9 @@ metaWss.on('connection', (ws) => {
       case 'voteRemove':
         toggleVote(client, String(msg.sha || '').slice(0, 64));
         break;
+      case 'voteSkip':
+        toggleSkipVote(client);
+        break;
       case 'boot':
         onBootReport(client, msg);
         break;
@@ -713,6 +750,7 @@ metaWss.on('connection', (ws) => {
     if (!connectedPlayers().length && phase === 'prompting') goLobby();
     pushState();
     checkVotes();
+    checkSkipVote();
   });
 });
 
