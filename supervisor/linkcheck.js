@@ -69,6 +69,9 @@ async function checkEntry(entry) {
   const root = await load(entry);
   // link() also instantiates, which is where missing named exports are reported.
   await root.link((spec, referencing) => load(resolveSpecifier(spec, referencing.identifier), referencing.identifier));
+  if (path.dirname(entry) === path.join(path.resolve(gameDir), 'client', 'features') && !Reflect.has(root.namespace, 'default')) {
+    throw new Error(`${rel(entry)}: every file in client/features/ needs an "export default (game) => { ... }". Move helpers to another folder.`);
+  }
 }
 
 const errors = [];
