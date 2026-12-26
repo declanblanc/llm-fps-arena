@@ -384,7 +384,6 @@ export class Effects {
         this.scene.remove(it.mesh);
         if (it.pooled) this.fadingPool.push(it.mesh);
         else if (it.particle) this.particlePool.push(it.mesh);
-        else if (it.ownMaterial) it.mesh.material.dispose();
         this.items.splice(i, 1);
         continue;
       }
@@ -395,7 +394,6 @@ export class Effects {
         it.mesh.rotation.x += it.spin * dt;
         it.mesh.rotation.y += it.spin * dt;
       }
-      if (it.grow) it.mesh.scale.addScalar(it.grow * dt);
       if (it.fade) it.mesh.material.opacity = (it.opacity ?? 0.9) * (it.life / it.maxLife);
     }
   }
