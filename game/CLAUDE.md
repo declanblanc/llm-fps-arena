@@ -80,7 +80,7 @@ fairly (damage, pickups, scoring) should go through server logic in `server/game
   `process.send({type:'roundResults', round, scores:[{name, kills, deaths}]})`.
 - The URL `/` and paths under `/__meta/` and `/vendor/` belong to the supervisor. `/vendor/three/` serves the `three`
   npm package: import `three` and `three/addons/...` via the import map in client/index.html.
-- F9 belongs to the supervisor (vote to end the round early). Don't bind it.
+- F9 and F10 belong to the supervisor (vote to end the round early, say no to a reset). Don't bind them.
 - The game page runs inside an iframe; the supervisor's overlay (round timer, prompt box, AI ticker) sits on top.
   Keep the `game-booted` postMessage in client/main.js. An uncaught error in the page right after a deploy causes an
   automatic rollback of your change, so make sure new code can't throw.

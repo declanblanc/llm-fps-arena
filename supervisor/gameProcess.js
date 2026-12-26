@@ -25,6 +25,12 @@ export class GameProcess extends EventEmitter {
     this.wantedMap = ''; // map id to start with; the game falls back to its default if it doesn't know it
     this.map = null; // map id it's actually running
     this.maps = []; // [{ id, name, about }]; empty if this version of the game can't switch maps
+    this.openLog();
+  }
+
+  // Call again after the log file has been removed, to start a new one.
+  openLog() {
+    this.logStream?.end();
     fs.mkdirSync(config.paths.logs, { recursive: true });
     this.logStream = fs.createWriteStream(path.join(config.paths.logs, 'game.log'), { flags: 'a' });
   }

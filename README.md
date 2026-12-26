@@ -50,7 +50,17 @@ when it resets. Once a bar is full, requests are queued until then. It's hidden 
 
 ## Starting over
 
-`npm run reset` archives the current game and clears it, so the next start begins from the seed game in `game/`.
+Any player can click *Reset the whole game* in the lobby or under **Patch notes**. That starts a 5-minute countdown, shown
+to everyone. If someone says no (the button or F10), it's off, and the next try has to wait 5 minutes. If nobody does, the
+old game is archived and a new one starts from the seed game. Not answering counts as a yes.
+
+- Someone who joins in the last minute gets a full minute to object.
+- A round in progress is finished first, and its feature is part of the archived game. Until the reset actually starts,
+  saying no still works.
+- If everyone leaves, the reset is off.
+- The new game has to pass the deploy checks before it replaces the old one. If anything goes wrong, the old game stays.
+
+The host can do the same from a terminal: `npm run reset` archives the current game and clears it, so the next start begins from the seed game in `game/`.
 Archives are full copies in `runtime/archives/<date>-round-<n>/`: the code with its git history, patch notes, leaderboard,
 queued requests and logs. The new game starts without any of those.
 
@@ -67,7 +77,7 @@ commit on top. Patch notes are in-game (top right).
 ## Controls
 
 WASD move · Space jump (hold to bunny hop) · Shift/C crouch (slide while running) · 1/2/3 or mouse wheel to switch weapons
-LMB shoot · RMB aim/scope · R reload · Tab scoreboard · T chat · F8 graphics quality · F9 vote to end the round (once the AI is done) · Esc free the mouse
+LMB shoot · RMB aim/scope · R reload · Tab scoreboard · T chat · F8 graphics quality · F9 vote to end the round (once the AI is done) · F10 say no to a reset · Esc free the mouse
 
 ## Maps
 
@@ -121,6 +131,7 @@ Environment variables:
 | `AI_MOCK` | off | `1` uses a fake AI that only changes the sky color |
 | `CLAUDE_BIN` | `claude` | Path to the Claude Code CLI |
 | `CODEX_BIN` | `codex` | Path to the Codex CLI |
+| `RESET_SECONDS` | 300 | Countdown before a reset goes through, and the wait after someone says no |
 | `BOOT_CHECK_SECONDS` | 20 | How long to wait for browsers to confirm a deploy works |
 
 ## Layout

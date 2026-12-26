@@ -44,6 +44,7 @@
     <div id="notes" class="interactive" hidden>
       <div class="notes-head"><span>Patch notes</span><button id="notes-close" class="ghost">✕</button></div>
       <div id="notes-list"></div>
+      <div class="notes-foot"><button class="reset-start ghost" type="button"></button></div>
     </div>
 
     <div id="maps" class="interactive" hidden>
@@ -62,6 +63,7 @@
       </div>
       <button id="start-btn">Start round</button>
       <p class="hint">Press Esc to free your mouse.</p>
+      <button class="reset-start ghost" type="button"></button>
     </div>
 
     <div id="prompt-modal" class="modal interactive" hidden>
@@ -95,6 +97,12 @@
         </div>
         <div id="im-next"></div>
       </div>
+    </div>
+
+    <div id="reset" class="interactive" role="alert" hidden>
+      <div><b id="reset-title"></b><span id="reset-text"></span></div>
+      <span id="reset-time"></span>
+      <button id="reset-no" type="button">No, keep this game (F10)</button>
     </div>
 
     <div id="conn-lost" hidden>Reconnecting to server…</div>

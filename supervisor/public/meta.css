@@ -151,6 +151,22 @@ button.ghost { background: rgba(255,255,255,.12); color: #fff; box-shadow: none;
 .map span { font-size: 12px; font-weight: 500; opacity: .75; }
 .map i { font-style: normal; font-size: 11px; color: #ffd166; }
 
+.reset-start { font-size: 12px; padding: 6px 12px; }
+.reset-start.sure { background: #c53030; }
+.reset-start[disabled] { opacity: .45; cursor: default; }
+.notes-foot { padding: 10px 14px; border-top: 1px solid rgba(255,255,255,.1); }
+#lobby .reset-start { margin-top: 14px; }
+/* Above the prompt and results screens, so nobody can miss it */
+#reset {
+  position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%); z-index: 25; max-width: calc(100vw - 32px); width: max-content;
+  display: flex; align-items: center; gap: 16px; background: rgba(90, 20, 20, .95); border: 2px solid #ff6b6b; border-radius: 10px; padding: 10px 16px;
+}
+#reset b { display: block; }
+#reset-text { font-size: 13px; opacity: .85; }
+#reset-time { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; color: #ffd166; }
+#reset-time:empty { display: none; }
+#reset-no { white-space: nowrap; }
+
 #lobby { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); text-align: center; max-width: 480px; }
 #lobby-players { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 10px 0 14px; }
 .pill { background: rgba(255,255,255,.1); border-radius: 999px; padding: 4px 12px; font-weight: 700; font-size: 14px; }

@@ -11,6 +11,7 @@ export const config = {
   promptSeconds: num('PROMPT_SECONDS', 60),
   roundSeconds: num('ROUND_SECONDS', 300),
   intermissionSeconds: num('INTERMISSION_SECONDS', 12),
+  resetSeconds: num('RESET_SECONDS', 300),
   bootCheckSeconds: num('BOOT_CHECK_SECONDS', 20),
   aiTimeoutSeconds: num('AI_TIMEOUT_SECONDS', 900),
   aiFixAttempts: num('AI_FIX_ATTEMPTS', 2),

@@ -156,9 +156,10 @@ function handle(msg) {
         rollback: 'Restoring the previous version…',
         revert: 'Feature voted out. Reloading the game…',
         map: 'Switching maps…',
+        reset: 'Loading the new game…',
         restore: 'Deploy failed. Restoring the previous version…',
       }[msg.reason] || 'Reloading the game…';
-      toast(text, ['deploy', 'revert', 'map'].includes(msg.reason) ? 'good' : 'error');
+      toast(text, ['deploy', 'revert', 'map', 'reset'].includes(msg.reason) ? 'good' : 'error');
       loadFrame(msg.deployId);
       break;
     }
@@ -202,6 +203,7 @@ function render() {
   }
   promptWasVisible = myTurn;
 
+  renderReset();
   renderMaps();
   renderUsage();
   renderIntermission();
@@ -213,6 +215,7 @@ function render() {
 function updateClock() {
   const s = state;
   if (!s) return;
+  updateResetClock();
   const rem = remaining();
   let label = '';
   let cd = rem !== null ? fmt(rem) : '';
@@ -333,6 +336,39 @@ function renderIntermission() {
     ai += `<p class="dim">${s.queue.length} request${s.queue.length === 1 ? '' : 's'} waiting${when}: ${s.queue.map((q) => `${esc(q.requester)} (round ${q.round})`).join(', ')}</p>`;
   }
   $('im-ai').innerHTML = ai;
+}
+
+// The reset countdown, shown to everyone the whole time because not answering means yes.
+function renderReset() {
+  const { vote, running } = state.reset || {};
+  $('reset').hidden = !vote && !running;
+  $('reset-no').hidden = !vote;
+  if (running) {
+    $('reset-title').textContent = 'Resetting the game…';
+    $('reset-text').textContent = 'The old one is being archived.';
+  } else if (vote) {
+    $('reset-title').textContent = `${vote.by} wants to reset the whole game`;
+    $('reset-text').textContent = vote.due
+      ? 'No one objected, so it happens after this round.'
+      : 'All added features go away. It happens unless someone says no.';
+  }
+}
+
+let resetSureUntil = 0; // the reset button wants a second click before this time
+
+function updateResetClock() {
+  const { vote, running, cooldownUntil } = state.reset || {};
+  const now = Date.now() + clockOffset;
+  $('reset-time').textContent = vote && !vote.due ? fmt(vote.endsAt - now) : '';
+  const cooldown = cooldownUntil > now;
+  const sure = Date.now() < resetSureUntil;
+  const label = cooldown ? `Reset available in ${fmt(cooldownUntil - now)}` : sure ? 'Click again to start the countdown' : 'Reset the whole game…';
+  for (const btn of document.querySelectorAll('.reset-start')) {
+    btn.hidden = !state.reset || !!vote || running;
+    btn.disabled = cooldown;
+    btn.classList.toggle('sure', sure && !cooldown);
+    if (btn.textContent !== label) btn.textContent = label;
+  }
 }
 
 // "1:40 AM", with the weekday in front when it isn't within the next day.
@@ -477,16 +513,30 @@ $('prompt-text').addEventListener('keydown', (e) => {
     submitPrompt();
   }
 });
-// F9 as well as the button, because the game holds the mouse while you play. Key presses go to the game's iframe,
-// so listen there too, again after every reload.
+// Keys as well as buttons, because the game holds the mouse while you play. Key presses go to the game's iframe,
+// so listen there too, again after every reload. F9 votes to end the round, F10 says no to a reset.
 const voteSkip = () => send({ type: 'voteSkip' });
+const objectToReset = () => send({ type: 'objectToReset' });
 function onVoteKey(e) {
-  if (e.code !== 'F9' || !state?.skipVote) return;
+  const vote = e.code === 'F9' && state?.skipVote ? voteSkip : e.code === 'F10' && state?.reset?.vote ? objectToReset : null;
+  if (!vote) return;
   e.preventDefault();
   e.stopImmediatePropagation();
-  if (!e.repeat) voteSkip();
+  if (!e.repeat) vote();
 }
 $('skip-btn').onclick = voteSkip;
+$('reset-no').onclick = objectToReset;
+for (const btn of document.querySelectorAll('.reset-start')) {
+  btn.onclick = () => {
+    if (Date.now() < resetSureUntil) {
+      resetSureUntil = 0;
+      send({ type: 'startReset' });
+    } else {
+      resetSureUntil = Date.now() + 5000;
+    }
+    updateResetClock();
+  };
+}
 addEventListener('keydown', onVoteKey, true);
 frame.addEventListener('load', () => {
   try {

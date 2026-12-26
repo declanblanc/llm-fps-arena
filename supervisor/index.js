@@ -11,7 +11,8 @@ import httpProxy from 'http-proxy';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { authEnabled, handleLogin, isAuthed } from './auth.js';
-import { ensureLive, liveHead, promote, rollbackTo, revertCommit, liveHas, validate, git } from './deploy.js';
+import { ensureLive, liveHead, promote, rollbackTo, revertCommit, liveHas, validate, git, seedGame } from './deploy.js';
+import { archiveGame, deleteArchive, clearGameLogs, swapIn, swapBack, dropPrevious } from './archive.js';
 import { GameProcess } from './gameProcess.js';
 import { AiJob, classifyFailure } from './ai.js';
 import { UsageMonitor } from './usage.js';
@@ -20,6 +21,8 @@ import { assertPortFree } from './ports.js';
 const { paths } = config;
 const MAX_QUEUE = 5; // banked requests waiting for the AI
 const MAX_ATTEMPTS = 3; // runs of the same request before giving up on it
+const JOIN_MS = 60000; // someone who joins during a reset countdown gets at least this long to object
+const EMPTY_MS = 15000; // how long the lobby can be empty before a reset is called off; page reloads look like that too
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
 
 // ---------- persistent state ----------
@@ -69,6 +72,9 @@ const votes = new Map(); // sha of a shipped change -> Set of clientIds voting t
 const skipVotes = new Set(); // clientIds voting to end this round early, once the AI's change is ready
 let removing = null; // { sha, round } while a vote-out is being applied
 let mapSwitch = null; // promise while the game restarts on another map
+let resetVote = null; // { by, endsAt, due, seen, timer } while a reset is counting down or waiting for the round to end
+let resetCooldownUntil = 0;
+let resetting = false; // while the game is being replaced
 
 const game = new GameProcess();
 const usage = new UsageMonitor({
@@ -143,7 +149,7 @@ const mapName = (id) => game.maps.find((m) => m.id === id)?.name ?? id;
 const mapPending = () => game.maps.some((m) => m.id === state.map) && game.map !== state.map;
 
 function selectMap(client, id) {
-  if (!client.clientId || !game.maps.some((m) => m.id === id) || id === (mapPending() ? state.map : game.map)) return;
+  if (resetting || !client.clientId || !game.maps.some((m) => m.id === id) || id === (mapPending() ? state.map : game.map)) return;
   state.map = id;
   saveState();
   if (!mapPending()) toast(`${client.name} kept the map: ${mapName(id)}.`);
@@ -168,7 +174,7 @@ async function switchMap() {
     if (deployPromise) await deployPromise.catch(() => {});
     if (deployCheck) await deployCheck.promise;
     // endRound() and removeFeature() call applyMap() again when they're done.
-    if (phase === 'playing' || resultsWaiter || removing || !mapPending()) return;
+    if (phase === 'playing' || resultsWaiter || removing || resetting || !mapPending()) return;
     const from = game.map;
     const to = state.map;
     game.wantedMap = to;
@@ -214,7 +220,7 @@ function pruneVotes() {
 }
 
 function toggleVote(client, sha) {
-  if (!client.clientId || removing) return;
+  if (!client.clientId || removing || resetting) return;
   const entry = state.changelog.find((c) => c.sha === sha && votable(c));
   if (!entry) return;
   const voters = votes.get(sha) || new Set();
@@ -235,7 +241,7 @@ function toggleVote(client, sha) {
 
 // A player leaving can be what pushes a vote over the line, so re-check after every change in who's here.
 function checkVotes() {
-  if (removing) return;
+  if (removing || resetting) return;
   pruneVotes();
   const needed = votesNeeded();
   for (const [sha] of votes) {
@@ -347,6 +353,124 @@ async function removeFeature(entry) {
   }
 }
 
+// ---------- reset the whole game ----------
+// Anyone can start a countdown to a brand-new game. Nobody has to agree: it goes through unless someone says no.
+// A round in progress is finished first. The old game is archived, see archive.js.
+
+function startReset(client) {
+  if (!client.clientId || resetVote || resetting || Date.now() < resetCooldownUntil) return;
+  resetVote = { by: client.name, endsAt: 0, due: false, seen: new Set(connectedPlayers().map((p) => p.clientId)), timer: null };
+  scheduleReset(config.resetSeconds * 1000);
+  toast(`${client.name} wants to reset the whole game. It happens when the countdown ends, unless someone says no (F10).`, 'error');
+  pushState();
+}
+
+function scheduleReset(ms) {
+  clearTimeout(resetVote.timer);
+  resetVote.endsAt = Date.now() + ms;
+  resetVote.timer = setTimeout(resetIsDue, ms);
+}
+
+function stopReset() {
+  clearTimeout(resetVote?.timer);
+  resetVote = null;
+}
+
+function objectToReset(client) {
+  if (!client.clientId || !resetVote) return;
+  stopReset();
+  resetCooldownUntil = Date.now() + config.resetSeconds * 1000;
+  toast(`${client.name} said no, so the game won't be reset.`, 'good');
+  pushState();
+}
+
+// Newcomers count too, so they get time to object. Once each, or rejoining could hold a reset off forever.
+function joinReset(client) {
+  if (!resetVote || resetVote.seen.has(client.clientId)) return;
+  resetVote.seen.add(client.clientId);
+  if (!resetVote.due && resetVote.endsAt - Date.now() < JOIN_MS) scheduleReset(JOIN_MS);
+}
+
+// An empty lobby can't agree to anything.
+function checkResetEmpty() {
+  const vote = resetVote;
+  if (!vote || connectedPlayers().length) return;
+  setTimeout(() => {
+    if (resetVote !== vote || connectedPlayers().length) return;
+    console.log('[reset] called off: everyone left');
+    stopReset();
+  }, EMPTY_MS);
+}
+
+function resetIsDue() {
+  if (!connectedPlayers().length) return stopReset();
+  resetVote.due = true;
+  // afterIntermission() takes over once the round is done
+  if (phase === 'lobby' || phase === 'prompting') return resetGame();
+  toast('No one objected. The game will be reset after this round.');
+  pushState();
+}
+
+async function resetGame() {
+  resetting = true;
+  stopReset();
+  goLobby();
+  toast('Resetting the game…');
+  let archive = null;
+  let stopped = false;
+  let swapped = false;
+  try {
+    // These all touch the live code or restart the game.
+    while (deployPromise || deployCheck || removing || mapSwitch) await new Promise((r) => setTimeout(r, 200));
+    // Nothing is replaced until the new game is known to work and the old one is safely stored.
+    const seed = await seedGame(paths.next);
+    const { ok, errors } = await validate(paths.next);
+    if (!ok) throw new Error(`the seed game fails its checks:\n${errors.join('\n')}`);
+    archive = await archiveGame(state);
+    stopped = true;
+    await game.stop();
+    await swapIn();
+    swapped = true;
+    game.wantedMap = '';
+    await game.start();
+    state = freshState(seed);
+  } catch (err) {
+    console.error('[reset] failed:', err.message);
+    await undoReset({ archive, stopped, swapped }).catch((e) => console.error('[reset] undo failed', e));
+    resetting = false;
+    toast("The reset didn't work, so the game stays as it was.", 'error');
+    pushState();
+    applyMap();
+    return;
+  }
+  saveState();
+  lastRound = null;
+  lastDeploy = null;
+  crashTimes = [];
+  votes.clear();
+  resetting = false;
+  goLobby(); // tells the new game server the phase
+  toast('Brand-new game! The old one is archived.', 'good');
+  broadcast({ type: 'reloadGame', deployId: ++deployCounter, reason: 'reset' });
+  await dropPrevious()
+    .then(clearGameLogs)
+    .then(() => game.openLog())
+    .catch((err) => console.error('[reset] cleanup failed:', err.message));
+}
+
+async function undoReset({ archive, stopped, swapped }) {
+  if (swapped) {
+    await game.stop();
+    await swapBack();
+  }
+  if (archive) await deleteArchive(archive);
+  game.wantedMap = state.map;
+  if (!stopped && game.ready) return;
+  await game.restart();
+  game.send({ type: 'phase', phase, round: state.round });
+  broadcast({ type: 'reloadGame', deployId: ++deployCounter, reason: 'restart' });
+}
+
 function publicState() {
   const board = Object.entries(state.leaderboard)
     .map(([name, s]) => ({ name, ...s }))
@@ -372,6 +496,7 @@ function publicState() {
     votesNeeded: votesNeeded(),
     skipVote: canSkip() ? { voters: connectedPlayers().map((p) => p.clientId).filter((id) => skipVotes.has(id)) } : null,
     removing,
+    reset: { vote: resetVote && { by: resetVote.by, endsAt: resetVote.endsAt, due: resetVote.due }, running: resetting, cooldownUntil: resetCooldownUntil },
     maps: game.maps,
     map: game.map,
     nextMap: mapPending() ? state.map : null,
@@ -558,6 +683,10 @@ async function endRound() {
 async function afterIntermission() {
   if (deployPromise) await deployPromise;
   if (phase !== 'intermission') return;
+  if (resetVote?.due) {
+    if (connectedPlayers().length) return resetGame();
+    stopReset();
+  }
   if (connectedPlayers().length) startPrompting();
   else goLobby();
 }
@@ -689,6 +818,7 @@ game.on('crash', async ({ code, output }) => {
   }
   toast('The game server crashed. Restarting…', 'error');
   await new Promise((r) => setTimeout(r, 500));
+  if (resetting) return; // the reset starts it again
   try {
     await startGame();
   } catch (err) {
@@ -790,6 +920,7 @@ metaWss.on('connection', (ws) => {
       case 'hello':
         client.clientId = String(msg.clientId || '').slice(0, 64) || `anon-${Math.random().toString(36).slice(2)}`;
         client.name = cleanName(msg.name);
+        joinReset(client);
         send(ws, publicState());
         if (job) send(ws, { type: 'aiLogBacklog', entries: job.log.slice(-60) });
         pushState();
@@ -801,7 +932,7 @@ metaWss.on('connection', (ws) => {
         pushState();
         break;
       case 'start':
-        if (phase !== 'lobby' || !client.clientId) break;
+        if (phase !== 'lobby' || resetting || !client.clientId) break;
         usage.refresh();
         startPrompting();
         break;
@@ -819,6 +950,12 @@ metaWss.on('connection', (ws) => {
       case 'voteSkip':
         toggleSkipVote(client);
         break;
+      case 'startReset':
+        startReset(client);
+        break;
+      case 'objectToReset':
+        objectToReset(client);
+        break;
       case 'selectMap':
         selectMap(client, String(msg.id || '').slice(0, 40));
         break;
@@ -833,6 +970,7 @@ metaWss.on('connection', (ws) => {
     if (!stillHere && phase === 'prompting' && prompter?.clientId === client.clientId) passPrompter();
     if (!connectedPlayers().length && phase === 'prompting') goLobby();
     pushState();
+    checkResetEmpty();
     checkVotes();
     checkSkipVote();
   });
