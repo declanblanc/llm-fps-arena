@@ -5,7 +5,7 @@
 //             at y = 0. Used for rendering, collision, bullet occlusion and light baking.
 //   scenery   what surrounds the arena and is painted on its floor: a key of SCENERY in client/world.js
 //   wetness   0 is bone dry, 1 leaves puddles on the floor
-//   jumpPads  optional, see shared/jumppads.js
+//   jumpPads  optional, see shared/features/jumppads.js
 //
 // tex picks how client/world.js dresses a box up (the solid shape stays exactly the box):
 //   floor      worn slabs, with puddles if wet       wall     concrete, with pillars and trim when it's long and tall
