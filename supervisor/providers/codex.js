@@ -73,7 +73,7 @@ export const codex = {
     }
   },
 
-  // Resolves {sessionId, result}. Codex has no system-prompt flag, so `system` is prepended to the first turn's prompt
+  // Resolves {sessionId, result, metrics}. Codex has no system-prompt flag, so `system` is prepended to the first turn's prompt
   // (a resumed thread already has it). Throws with code 'RESUME_FAILED' when a resume produced nothing at all, so the
   // caller can fall back to a fresh session.
   async run({ system, prompt, cwd, resumeId, signal, onEvent }) {
@@ -96,6 +96,7 @@ export const codex = {
     let sessionId = resumeId;
     let lastMessage = null;
     let result = null;
+    let metrics = {};
     let isError = false;
     const seen = new Set();
 
@@ -142,6 +143,7 @@ export const codex = {
             result = lastMessage ?? '';
             const u = msg.usage;
             if (u) {
+              metrics = { turns: 1, inputTokens: u.input_tokens, cacheReadTokens: u.cached_input_tokens, outputTokens: u.output_tokens };
               const tokens = (u.input_tokens ?? 0) + (u.output_tokens ?? 0);
               onEvent({ kind: 'status', text: `Codex turn finished (${tokens.toLocaleString()} tokens)` });
             }
@@ -168,6 +170,6 @@ export const codex = {
       throw err;
     }
     if (isError) throw new Error(`Codex reported an error: ${String(result).slice(0, 800)}`);
-    return { sessionId, result };
+    return { sessionId, result, metrics };
   },
 };

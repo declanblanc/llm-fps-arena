@@ -1,9 +1,23 @@
-// Claude Code as the AI developer: `claude -p` in acceptEdits mode with the shell/web tools removed, so the
-// only thing it can do is read and edit files inside the staging directory.
+// Claude Code as the AI developer: `claude -p` in acceptEdits mode with nothing but file tools and the deploy checks,
+// so the only thing it can do is read and edit files inside the staging directory.
 
 import path from 'node:path';
 import { config } from '../config.js';
 import { runJsonl } from './cli.js';
+
+const FILE_TOOLS = 'Read,Edit,Write,Glob,Grep';
+const CHECKS_TOOL = 'mcp__arena__run_checks';
+const CHECKS_SERVER = JSON.stringify({
+  mcpServers: {
+    arena: {
+      command: process.execPath,
+      args: [path.join(config.paths.root, 'supervisor', 'checksServer.js')],
+      env: { RUNTIME_DIR: config.paths.runtime },
+    },
+  },
+});
+
+export const toolFlags = ['--tools', FILE_TOOLS, '--strict-mcp-config', '--mcp-config', CHECKS_SERVER, '--allowedTools', CHECKS_TOOL];
 
 function describeTool(cwd, name, input = {}) {
   const file = input.file_path ? path.relative(cwd, input.file_path) || input.file_path : '';
@@ -19,8 +33,8 @@ function describeTool(cwd, name, input = {}) {
       return `Looking for files: ${input.pattern ?? ''}`;
     case 'Grep':
       return `Searching for "${input.pattern ?? ''}"`;
-    case 'TodoWrite':
-      return 'Planning the work';
+    case CHECKS_TOOL:
+      return 'Running the deploy checks';
     default:
       return `Using ${name}`;
   }
@@ -32,24 +46,28 @@ export const claude = {
   name: 'claude',
   label: 'Claude',
   guideFile: 'CLAUDE.md',
-  rules: 'Only change files inside the current directory. You have no shell, web access, or package installs.',
+  rules:
+    'Only change files inside the current directory. You have no shell, web access, or package installs. When your edits are ' +
+    'done, call run_checks once and fix anything it reports.',
 
-  // Resolves {sessionId, result}. `system` goes in as an appended system prompt; `resumeId` continues a session.
+  // Resolves {sessionId, result, metrics}. `system` goes in as an appended system prompt; `resumeId` continues a session.
   async run({ system, prompt, cwd, resumeId, signal, onEvent }) {
     const args = [
       '-p',
       '--output-format', 'stream-json',
       '--verbose',
       '--permission-mode', 'acceptEdits',
-      '--disallowedTools', 'Bash,WebFetch,WebSearch,NotebookEdit',
+      ...toolFlags,
+      '--model', config.aiModel || 'opus',
+      '--effort', config.aiEffort,
       '--setting-sources', 'project',
       '--append-system-prompt', system,
     ];
-    if (config.aiModel) args.push('--model', config.aiModel);
     if (resumeId) args.push('--resume', resumeId);
 
     let sessionId = resumeId;
     let result = null;
+    let metrics = {};
     let isError = false;
 
     const { code, stderr } = await runJsonl({
@@ -65,7 +83,8 @@ export const claude = {
             if (block.type === 'tool_use') {
               const text = describeTool(cwd, block.name, block.input);
               const file = /^(Editing|Writing) /.test(text) ? text.replace(/^\w+ /, '') : undefined;
-              onEvent({ kind: 'tool', text, file });
+              const read = block.name === 'Read' ? text.replace('Reading ', '') : undefined;
+              onEvent({ kind: 'tool', text, file, read });
             } else if (block.type === 'text' && block.text.trim()) {
               onEvent({ kind: 'think', text: block.text });
             }
@@ -73,6 +92,14 @@ export const claude = {
         } else if (msg.type === 'result') {
           result = msg.result ?? '';
           isError = !!msg.is_error;
+          metrics = {
+            turns: msg.num_turns,
+            costUsd: msg.total_cost_usd,
+            inputTokens: msg.usage?.input_tokens,
+            cacheWriteTokens: msg.usage?.cache_creation_input_tokens,
+            cacheReadTokens: msg.usage?.cache_read_input_tokens,
+            outputTokens: msg.usage?.output_tokens,
+          };
           if (msg.total_cost_usd) onEvent({ kind: 'status', text: `Claude session finished ($${msg.total_cost_usd.toFixed(2)})` });
         }
       },
@@ -80,7 +107,7 @@ export const claude = {
 
     if (result === null) throw new Error(`Claude exited (code ${code}) without a result. ${stderr.slice(-800)}`);
     if (isError) throw new Error(`Claude reported an error: ${String(result).slice(0, 800)}`);
-    return { sessionId, result };
+    return { sessionId, result, metrics };
   },
 
   // Plan limits as [{label, percent, resetsAt}], or null if the account has none. `/usage` is answered by the CLI

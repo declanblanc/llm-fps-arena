@@ -16,6 +16,7 @@ export const config = {
   aiTimeoutSeconds: num('AI_TIMEOUT_SECONDS', 900),
   aiFixAttempts: num('AI_FIX_ATTEMPTS', 2),
   aiModel: process.env.AI_MODEL || '',
+  aiEffort: process.env.AI_EFFORT || 'medium',
   aiMock: process.env.AI_MOCK === '1',
   aiProvider: (process.env.AI_PROVIDER || 'claude').toLowerCase(),
   claudeBin: process.env.CLAUDE_BIN || 'claude',
