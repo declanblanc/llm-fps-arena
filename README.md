@@ -27,6 +27,7 @@ npm start            # http://localhost:3000
 npm run mock         # same, but with a fake AI (no AI usage) and short timers, for testing
 npm run reset        # archive the current game and start over from the seed game
 npm run restore      # list archived games; add "-- <name>" to bring one back
+npm test             # run the test suite (no AI usage)
 ```
 
 Open the URL, enter a name, and click **Start round** in the lobby.
@@ -132,7 +133,8 @@ Environment variables:
 | `CLAUDE_BIN` | `claude` | Path to the Claude Code CLI |
 | `CODEX_BIN` | `codex` | Path to the Codex CLI |
 | `RESET_SECONDS` | 300 | Countdown before a reset goes through, and the wait after someone says no |
-| `BOOT_CHECK_SECONDS` | 20 | How long to wait for browsers to confirm a deploy works |
+| `BOOT_CHECK_SECONDS` | 20 | How long to wait for browsers to confirm a deploy works. Tripled if none has answered yet |
+| `RUNTIME_DIR` | `runtime` | Where the running game, its history and logs are kept. Must be inside the project folder |
 
 ## Layout
 
