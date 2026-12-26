@@ -42,11 +42,13 @@ client/net.js     WebSocket + server clock estimate
 
 ## Networking model
 
-- Movement is client-authoritative: the client runs `stepPlayer` and sends `state` 30×/s.
+- Movement is client-authoritative: the client runs `stepPlayer` and sends `state` 60×/s (`CLIENT_SEND_HZ`).
 - Hit detection is client-side: the shooter raycasts against interpolated remote hitboxes and sends
   `shoot {weapon, origin, ends, hits:[{id, head}]}`. The server checks fire rate and applies damage.
 - Look up weapons that a client names with `weaponById(id)`, never `WEAPONS[id]`: clients can send anything.
-- The server owns health, kills, deaths, respawns, and broadcasts `snap` 30×/s.
+- The server owns health, kills, deaths, respawns, and broadcasts `snap` 30×/s (`SERVER_TICK_HZ`), less often to someone playing
+  alone. Snapshots are most of the host's bandwidth: put only fast-changing values in them, and send the rest as its own
+  message when it changes.
 
 Client → server: `hello {name, session}`, `state {p, v, yaw, pitch, crouch, weapon}`, `shoot`, `chat {text}`, `ping {t}`, `fx {...}`
 Server → client: `welcome {id, color, phase, round, serverTime}`, `snap {t, players[]}`, `respawn {p, yaw}`,
@@ -76,6 +78,7 @@ fairly (damage, pickups, scoring) should go through server logic in `server/game
   `process.send({type:'ready', map, maps:[{id, name, about}]})`. The supervisor's map selector is built from that. It switches
   maps by restarting the server with `GAME_MAP` set to the chosen id.
 - The server must serve the game page at `/play`, client files under `/client/` and `/shared/`, and the WebSocket at `/ws`.
+  Players get `/client/` and `/shared/` files straight from the supervisor, which compresses and caches them.
 - The server receives IPC `{type:'phase', phase, round}` (phase is one of `lobby`, `prompting`, `playing`, `intermission`).
   Scores reset when `playing` starts. When the phase changes away from `playing`, it must send
   `process.send({type:'roundResults', round, scores:[{name, kills, deaths}]})`.

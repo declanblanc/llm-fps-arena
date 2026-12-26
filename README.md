@@ -153,7 +153,7 @@ runtime/      created at startup: live/ (git repo that serves the game), staging
               archives/ (old games)
 ```
 
-The supervisor serves the page shell and overlay at `/`, loads the game in an iframe from `/play`, and proxies all game traffic to the game server child process.
+The supervisor serves the page shell and overlay at `/`, loads the game in an iframe from `/play`, and serves the game's client files itself, compressed and cached. Everything else, including the game's WebSocket, is proxied to the game server child process.
 
 ## Using Codex (untested)
 

@@ -53,7 +53,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   const file = path.join(ROOT, path.normalize(p));
-  if (!file.startsWith(ROOT + path.sep)) {
+  if (!/^(client|shared)[\\/]/.test(path.relative(ROOT, file))) {
     res.writeHead(403);
     res.end();
     return;
@@ -64,18 +64,7 @@ const server = http.createServer((req, res) => {
   };
   fs.stat(file, (err, stat) => {
     if (err || !stat.isFile()) return notFound();
-    // Assets are megabytes and the page reloads every round, so let browsers keep them and only ask if they changed.
-    // Code is never cached: it's different after every deploy.
     const headers = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' };
-    if (p.startsWith('/client/assets/')) {
-      headers['Cache-Control'] = 'no-cache';
-      headers.ETag = `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
-      if (req.headers['if-none-match'] === headers.ETag) {
-        res.writeHead(304, headers);
-        res.end();
-        return;
-      }
-    }
     fs.readFile(file, (readErr, data) => {
       if (readErr) return notFound();
       res.writeHead(200, headers);
@@ -86,7 +75,12 @@ const server = http.createServer((req, res) => {
 });
 
 const room = new GameRoom({ sendToSupervisor: (msg) => process.send?.(msg) });
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  maxPayload: 16 * 1024,
+  perMessageDeflate: { threshold: 200, zlibDeflateOptions: { level: 1, memLevel: 7 }, serverMaxWindowBits: 13 },
+});
 wss.on('connection', (ws) => room.addClient(ws));
 
 process.on('message', (msg) => room.onSupervisorMessage(msg));
