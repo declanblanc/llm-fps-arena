@@ -1,12 +1,19 @@
 // Shared plumbing for the agent CLIs: spawn, feed the prompt on stdin, hand every JSON line on stdout to
 // `onMessage`. Resolves with the exit code and the tail of stderr once the process closes; rejects only if the
-// binary couldn't be started. Aborting `signal` kills the process (SIGTERM) and still resolves on close.
+// binary couldn't be started. Aborting `signal` kills the process and still resolves on close.
 
 import { spawn } from 'node:child_process';
+
+const KILL_AFTER_MS = 5000;
 
 export function runJsonl({ bin, args, cwd, stdin, signal, onMessage }) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], signal });
+    let killTimer = null;
+    const onAbort = () => {
+      killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_AFTER_MS);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     child.stdin.on('error', () => {}); // EPIPE if the CLI dies before reading the prompt
     child.stdin.end(stdin);
 
@@ -39,6 +46,8 @@ export function runJsonl({ bin, args, cwd, stdin, signal, onMessage }) {
       reject(new Error(`Could not start "${bin}": ${err.message}`));
     });
     child.on('close', (code) => {
+      clearTimeout(killTimer);
+      signal?.removeEventListener('abort', onAbort);
       if (!failed) resolve({ code, stderr: stderr.trim() });
     });
   });
