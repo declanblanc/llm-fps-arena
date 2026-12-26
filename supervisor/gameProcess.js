@@ -22,6 +22,9 @@ export class GameProcess extends EventEmitter {
     this.ready = false;
     this.output = '';
     this.stopping = false;
+    this.closed = false;
+    this.phase = 'lobby';
+    this.round = 0;
     this.wantedMap = ''; // map id to start with; the game falls back to its default if it doesn't know it
     this.map = null; // map id it's actually running
     this.maps = []; // [{ id, name, about }]; empty if this version of the game can't switch maps
@@ -36,6 +39,7 @@ export class GameProcess extends EventEmitter {
   }
 
   start() {
+    if (this.child) return Promise.reject(new Error('The game server is already running'));
     return new Promise((resolve, reject) => {
       this.output = '';
       this.ready = false;
@@ -64,6 +68,7 @@ export class GameProcess extends EventEmitter {
           this.maps = readMaps(msg);
           this.map = this.maps.some((m) => m.id === msg.map) ? msg.map : null;
           clearTimeout(timeout);
+          this.sendPhase();
           resolve();
         }
         this.emit('message', msg);
@@ -73,7 +78,8 @@ export class GameProcess extends EventEmitter {
         const wasReady = this.ready;
         this.ready = false;
         if (this.child === child) this.child = null;
-        if (!wasReady && !this.stopping) {
+        if (this.closed) return;
+        if (!wasReady) {
           reject(new Error(`Game server exited during startup (${code ?? signal}).\n${this.output.slice(-2000)}`));
         } else if (!this.stopping) {
           this.emit('crash', { code: code ?? signal, output: this.output.slice(-2000) });
@@ -101,7 +107,17 @@ export class GameProcess extends EventEmitter {
     await this.start();
   }
 
-  send(msg) {
-    if (this.child?.connected) this.child.send(msg);
+  close() {
+    this.closed = true;
+    return this.stop();
+  }
+
+  setPhase(phase, round) {
+    Object.assign(this, { phase, round });
+    this.sendPhase();
+  }
+
+  sendPhase() {
+    if (this.ready && this.child?.connected) this.child.send({ type: 'phase', phase: this.phase, round: this.round });
   }
 }
