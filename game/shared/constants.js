@@ -1,6 +1,6 @@
 // Tunables shared by client and server.
 
-export const SERVER_TICK_HZ = 60;
+export const SERVER_TICK_HZ = 30;
 export const CLIENT_SEND_HZ = 60;
 export const INTERP_DELAY_MS = 100;
 export const RESPAWN_MS = 500;
