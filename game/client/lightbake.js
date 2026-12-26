@@ -11,6 +11,7 @@ const AXES = [[2, 1], [0, 2], [0, 1]]; // in-plane axes (u, v) for faces along x
 const TILE = 128;
 const RAYS_PER_DRAW = 2;
 const PASSES = 48;
+const MIN_TILES_PER_FRAME = 4;
 
 export class Lightmap {
   // albedos: one THREE.Color (linear) per box
@@ -20,7 +21,7 @@ export class Lightmap {
     this.done = false;
     this.pass = 0;
     this.tile = 0;
-    this.tilesPerFrame = 1;
+    this.tilesPerFrame = MIN_TILES_PER_FRAME;
     while (!this.pack(density, bounds)) density *= 0.85;
 
     const packed = new Float32Array(boxes.length * 8);
@@ -194,7 +195,7 @@ export class Lightmap {
   update(renderer, dt) {
     if (this.done) return;
     if (!this.started) this.start(renderer);
-    this.tilesPerFrame = Math.max(1, Math.min(64, dt < 0.02 ? this.tilesPerFrame + 1 : dt > 0.03 ? this.tilesPerFrame >> 1 : this.tilesPerFrame));
+    this.tilesPerFrame = Math.max(MIN_TILES_PER_FRAME, Math.min(64, dt < 0.02 ? this.tilesPerFrame + 1 : dt > 0.03 ? this.tilesPerFrame >> 1 : this.tilesPerFrame));
     const cols = Math.ceil(this.size / TILE);
     const total = cols * Math.ceil(this.usedHeight / TILE);
     const rt = this.sum;

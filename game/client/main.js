@@ -7,7 +7,7 @@ import { MAP } from '../shared/map.js';
 import { buildWorld } from './world.js';
 import { Effects } from './effects.js';
 import { Avatars } from './avatars.js';
-import { BUILDERS } from './gunmodels.js';
+import { BUILDERS, warmModels } from './gunmodels.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { Net } from './net.js';
@@ -226,7 +226,7 @@ addEventListener('keydown', (e) => {
   }
 });
 
-graphics.onChange = (level, manual) => hud.system(`Graphics: ${level}${manual ? '' : ' (lowered automatically, F8 to change)'}`);
+graphics.onChange = (level, manual) => hud.system(`Graphics: ${level}${manual ? '' : ' (automatic, F8 to change)'}`);
 
 net.connect(name);
 
@@ -250,8 +250,7 @@ function frame(t) {
   graphics.render(dt, now);
   const loaded = assetProgress();
   hud.setLoading(loaded);
-  // Judge the frame rate only during play, once loading and light baking are out of the way
-  graphics.monitor(rawDt, loaded >= 1 && world.lightmap.done && input.locked);
+  graphics.monitor(rawDt, loaded >= 1 && input.locked);
 
   if (!booted) {
     booted = true;
@@ -260,6 +259,8 @@ function frame(t) {
   }
 }
 avatars.prewarm();
+effects.prewarm();
+warmModels((object) => graphics.warm(object));
 graphics.prepare().then(() => {
   last = performance.now();
   requestAnimationFrame(frame);

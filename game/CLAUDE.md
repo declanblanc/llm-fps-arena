@@ -150,7 +150,7 @@ client/input.js      keyboard and mouse                      client/net.js      
 client/world.js      builds the map's meshes from its boxes (long; only for new kinds of scenery)
 ```
 
-Rendering internals that features rarely need: client/graphics.js, lightbake.js, fullscreen.js, gunmaterials.js, assets.js.
+Rendering internals that features rarely need: client/graphics.js, quality.js, lightbake.js, fullscreen.js, gunmaterials.js, assets.js.
 client/assets/ is binary: don't read it.
 
 ## Networking model

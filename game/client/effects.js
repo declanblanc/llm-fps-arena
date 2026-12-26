@@ -212,6 +212,11 @@ export class Effects {
     scene.add(this.light);
   }
 
+  prewarm() {
+    const mesh = this.fadingMesh(tracerGeo, 0xffffff, 0);
+    this.items.push({ mesh, life: 0.1, maxLife: 0.1, pooled: true });
+  }
+
   material(color, transparent = false) {
     const key = `${color}-${transparent}`;
     if (!this.materials.has(key)) {
