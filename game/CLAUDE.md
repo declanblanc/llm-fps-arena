@@ -82,8 +82,9 @@ export default (game) => {
 | `room.on('join' / 'leave' / 'spawn', (p) => …)` | a player joined, left or (re)spawned. `join` comes first, before the player has a position. In `spawn`, set `p.pos` to choose where. It runs before the client hears of the spawn |
 | `room.on('damage', (hit) => …)` | before damage: `{target, attacker, weapon, head, amount}`. `attacker` can be null. Change `hit.amount`; 0 cancels |
 | `room.on('kill', ({victim, killer, weapon, head}) => …)` | `killer` is null if nobody did it, and the victim after a fall |
-| `room.on('phase', (phase, previous) => …)` | |
+| `room.on('phase', (phase, previous) => …)` | on `playing`, everyone has already respawned |
 | `room.on('msg:<type>', (p, msg) => …)` | your own message from a client, not the core ones (`hello`, `state`, `shoot`, `chat`, `fx`, `ping`). Never trust its contents. A client can send 60 a second, all features together |
+| `room.after(ms, () => …)` | once, later: fuses, cooldowns, respawns. `clearTimeout` cancels it. Never use `setTimeout` or `setInterval` on the server: an error in one stops the game for everyone. For repeating work use `tick` |
 | `room.share(name, value)` | state everyone sees, sent now and to anyone who joins later. Call it when it changes, not every tick |
 | `room.send(p, msg)`, `room.broadcast(msg, exceptId)` | one-off messages |
 | `room.damage(target, amount, attacker, weaponId, head)` | `attacker` gets the kill, null for nobody. Attackers can't hurt someone who just spawned |

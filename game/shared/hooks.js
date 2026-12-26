@@ -37,6 +37,18 @@ export class Hooks {
     this.onError(err, `${handler.feature ?? 'unknown feature'}, on "${event}"`);
   }
 
+  after(ms, run) {
+    const fail = (err) => this.onError(err, 'delayed action');
+    return setTimeout(() => {
+      try {
+        const result = run();
+        if (result instanceof Promise) result.catch(fail);
+      } catch (err) {
+        fail(err);
+      }
+    }, ms);
+  }
+
   async load(names, importFeature, host) {
     const modules = await Promise.allSettled(names.map((name) => importFeature(name)));
     modules.forEach(({ value, reason }, i) => {
