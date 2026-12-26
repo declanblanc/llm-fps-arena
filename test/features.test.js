@@ -52,13 +52,14 @@ describe('features', { concurrency: true }, () => {
     assert.match(errors.join('\n'), /rocket\.js.*server\/features\/rocket\.js/);
   });
 
-  test('features can add bots, change damage, share state and handle messages without touching core files', async (t) => {
+  test('features can add bots and weapons, change damage, share state and handle messages without touching core files', async (t) => {
     const arena = await startArena(t, {
       SEED_DIR: await gameWith(t, {
         'server/features/broken.js': "export default (room) => room.on('join', () => { throw new Error('ignored'); });",
         'server/features/duel.js': `export default (room) => {
           const bot = room.addBot('Target');
           room.share('duel', { bot: bot.id });
+          room.addWeapon({ id: 'zapper', name: 'Zapper', key: '1', damage: 30, headshotMult: 1, pellets: 1, fireIntervalMs: 500, magSize: 5 });
           room.on('damage', (hit) => { if (hit.target === bot) hit.amount = 1; });
           room.on('msg:taunt', (p, msg) => room.send(p, { type: 'taunted', text: msg.text }));
         };`,
@@ -69,7 +70,7 @@ describe('features', { concurrency: true }, () => {
     player.send({ type: 'taunt', text: 'hey' });
     assert.equal((await player.waitFor('taunted')).text, 'hey');
     await sleep(1300);
-    player.send({ type: 'shoot', weapon: 'sniper', origin: [0, 1, 0], ends: [], hits: [{ id: shared.duel.bot }] });
+    player.send({ type: 'shoot', weapon: 'zapper', origin: [0, 1, 0], ends: [], hits: [{ id: shared.duel.bot }] });
     assert.equal((await player.waitFor('hit')).dmg, 1);
   });
 });

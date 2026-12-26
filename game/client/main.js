@@ -2,11 +2,12 @@
 
 import * as THREE from 'three';
 import { INTERP_DELAY_MS, RESPAWN_MS } from '../shared/constants.js';
-import { WEAPONS } from '../shared/weapons.js';
+import { WEAPONS, addWeapon } from '../shared/weapons.js';
 import { MAP } from '../shared/map.js';
 import { buildWorld } from './world.js';
 import { Effects } from './effects.js';
 import { Avatars } from './avatars.js';
+import { BUILDERS } from './gunmodels.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { Net } from './net.js';
@@ -60,6 +61,12 @@ const game = {
   round: 0,
   shared: {},
   on: (event, handler) => hooks.on(event, handler),
+  addWeapon(def, buildModel) {
+    addWeapon(def);
+    if (buildModel) BUILDERS[def.id] = buildModel;
+    viewmodel.addGun(def.id);
+    player.addWeapon(def.id);
+  },
 };
 window.game = game;
 

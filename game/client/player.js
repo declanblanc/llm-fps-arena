@@ -34,6 +34,11 @@ export class LocalPlayer {
     this.viewmodel.setWeapon(this.weapon);
   }
 
+  addWeapon(id) {
+    this.loadout.push(id);
+    this.ammo[id] = WEAPONS[id].magSize;
+  }
+
   refillAmmo() {
     for (const id of this.loadout) this.ammo[id] = WEAPONS[id].magSize;
   }

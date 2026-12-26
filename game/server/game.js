@@ -4,7 +4,7 @@
 import { SERVER_TICK_HZ, RESPAWN_MS, SPAWN_PROTECTION_MS, PLAYER, MOVE, COLORS } from '../shared/constants.js';
 import { Hooks } from '../shared/hooks.js';
 import { MAP } from '../shared/map.js';
-import { weaponById, LOADOUT } from '../shared/weapons.js';
+import { addWeapon, weaponById, LOADOUT } from '../shared/weapons.js';
 
 const finite = (n) => typeof n === 'number' && Number.isFinite(n);
 const vec3 = (a) => Array.isArray(a) && a.length === 3 && a.every(finite);
@@ -41,6 +41,10 @@ export class GameRoom {
   share(name, value) {
     this.shared[name] = value;
     this.broadcast({ type: 'shared', name, value });
+  }
+
+  addWeapon(def) {
+    addWeapon(def);
   }
 
   addBot(name) {
