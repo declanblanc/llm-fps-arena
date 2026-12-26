@@ -13,8 +13,11 @@ export const setText = (el, text) => {
   text = String(text);
   if (el.textContent !== text) el.textContent = text;
 };
+const written = new WeakMap();
 export const setHtml = (el, html) => {
-  if (el.innerHTML !== html) el.innerHTML = html;
+  if (written.get(el) === html) return;
+  written.set(el, html);
+  el.innerHTML = html;
 };
 export const setStyle = (el, prop, value) => {
   if (el.style.getPropertyValue(prop) !== value) el.style.setProperty(prop, value);
