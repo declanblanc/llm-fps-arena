@@ -5,7 +5,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from './config.js';
-import { prepareStaging, validate, commitStaging } from './deploy.js';
+import { validate } from './checks.js';
+import { prepareStaging, commitStaging } from './deploy.js';
 import { getProvider } from './providers/index.js';
 
 const { staging } = config.paths;

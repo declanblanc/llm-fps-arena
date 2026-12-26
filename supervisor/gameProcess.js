@@ -1,10 +1,10 @@
 // Runs the (AI-editable) game server from runtime/live as a child process with IPC.
 
-import { fork } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
+import { forkGame } from './sandbox.js';
 
 // The maps a game server announces in its `ready` message. That code is AI-editable, so take nothing for granted.
 export function readMaps(msg) {
@@ -37,16 +37,10 @@ export class GameProcess extends EventEmitter {
 
   start() {
     return new Promise((resolve, reject) => {
-      const dir = config.paths.live;
       this.output = '';
       this.ready = false;
       this.stopping = false;
-      const child = fork(path.join(dir, 'server', 'index.js'), [], {
-        cwd: dir,
-        env: { ...process.env, GAME_PORT: String(config.gamePort), GAME_MAP: this.wantedMap },
-        execArgv: [],
-        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      });
+      const child = forkGame(config.paths.live, { port: config.gamePort, map: this.wantedMap });
       this.child = child;
       const onData = (d) => {
         const text = d.toString();

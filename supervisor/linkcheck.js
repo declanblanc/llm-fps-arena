@@ -59,7 +59,8 @@ async function checkEntry(entry) {
       try {
         mod = new vm.SourceTextModule(src, { identifier: file });
       } catch (err) {
-        throw new Error(`${rel(file)}: ${err.message}`);
+        const where = err.stack.split('\n    at ')[0].replaceAll(gameDir + path.sep, '');
+        throw new Error(where);
       }
     }
     cache.set(file, mod);
