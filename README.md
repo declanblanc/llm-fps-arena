@@ -16,8 +16,10 @@ To use OpenAI's Codex CLI instead, see [Using Codex](#using-codex-untested).
 >
 > - Each round is a real agent session and **counts against your usage limits**.
 > - Players type whatever they want into the prompt box, and that text goes straight to the AI.
-> - The AI is sandboxed to `runtime/staging` (Claude Code: shell, web, and notebook tools disabled; Codex: OS-level
->   sandbox with no network) — but it is still an LLM running on your hardware at a stranger's request.
+> - The AI is sandboxed to `runtime/staging` (Claude Code: file tools only; Codex: OS-level sandbox with no network), but
+>   it is still an LLM running on your hardware at a stranger's request.
+> - The code it writes runs on your machine too. With Node 22.13 or newer, the game server can't read other files, write
+>   any, start programs or see your environment variables. It can still reach the network.
 >
 > **Only host games for people you trust.** Full details in [A note on trust](#a-note-on-trust).
 
@@ -36,7 +38,7 @@ Open the URL, enter a name, and click **Start round** in the lobby.
 
 1. **Prompting** (60s): the connected player with the fewest requests so far is asked to describe a feature. They can pass, and it moves to the next player.
 2. **Playing** (5 min): the headless agent edits a copy of the game in `runtime/staging`. Everyone sees a live ticker of what it's reading and editing. If the AI finishes sooner, players can vote to end the round and play the change right away: press F9 or click *End round now* in the AI panel. It takes a majority of the connected players; without one, the round runs its full 5 minutes. If the clock runs out first, the round goes into overtime until the AI is done.
-3. **Checks**: every change must pass a syntax check, a link check of all browser modules, and a smoke test that boots the game server and runs two bots through a round. If a check fails, the AI gets the errors and up to two attempts to fix them.
+3. **Checks**: every change must pass a syntax check, a link check of all browser modules, and a smoke test that boots the game server and runs two bots through a round. Claude can run the same checks while it works. If one still fails at the end, the AI gets the errors and up to two attempts to fix them.
 4. **Intermission**: round scores and the AI result are shown. A passing change is committed to `runtime/live`, the game server restarts, and every player's game reloads.
 5. **Safety net**: players' browsers report whether the new version boots cleanly. If it throws errors, or the server keeps crashing, the change is rolled back automatically.
 6. **Vote-outs**: any shipped feature can be removed again. Open **Patch notes** (top right) and hit *Vote out* on a
@@ -71,6 +73,9 @@ so nothing is lost either way. Stop the arena before a reset or a restore; both 
 Archives are on the same disk as the game, so copy them elsewhere if you want a real backup.
 
 ## Patch history
+
+`runtime/logs/rounds.jsonl` has one line per AI request: whether it worked, how long it took, tokens, cost, files read and
+failed checks.
 
 Every shipped feature is a git commit in `runtime/live` (`git -C runtime/live log`), and every vote-out is a revert
 commit on top. Patch notes are in-game (top right).
@@ -126,7 +131,8 @@ Environment variables:
 | `ROUND_SECONDS` | 300 | Round length. Players can vote to end it early once the AI's change is ready; if the AI is still working when time is up, overtime runs until it finishes |
 | `INTERMISSION_SECONDS` | 12 | Results screen between rounds |
 | `AI_PROVIDER` | `claude` | Which agent implements requests: `claude` (Claude Code) or `codex` (OpenAI Codex, [untested](#using-codex-untested)) |
-| `AI_MODEL` | CLI default | Model passed to the agent CLI (`claude --model` / `codex --model`), e.g. `sonnet` for faster rounds |
+| `AI_MODEL` | `opus` for Claude, CLI default for Codex | Model passed to the agent CLI (`claude --model` / `codex --model`), e.g. `sonnet` for faster rounds |
+| `AI_EFFORT` | `medium` | How hard Claude thinks: `low`, `medium`, `high`, `xhigh` or `max`. Lower is faster and uses less of your plan. Ignored by Codex |
 | `AI_TIMEOUT_SECONDS` | 900 | Hard limit per AI job, including fix attempts |
 | `AI_FIX_ATTEMPTS` | 2 | Retries when the automated checks fail |
 | `AI_MOCK` | off | `1` uses a fake AI that only changes the sky color |
@@ -181,7 +187,7 @@ What changes compared to Claude Code:
 ## A note on trust
 
 Players' prompts go to a coding agent running on your machine, with your account. With Claude Code (the default), the
-AI job runs in `runtime/staging` with shell, web, and notebook tools disabled, and Claude Code blocks reads and writes
-outside that directory in this mode. With Codex, the agent has a shell, and it is the OS sandbox that keeps writes
+AI job runs in `runtime/staging` with only file tools and the deploy checks, none of your MCP servers or connectors, and
+Claude Code blocks reads and writes outside that directory in this mode. With Codex, the agent has a shell, and it is the OS sandbox that keeps writes
 inside `runtime/staging` and the network off (see above). Either way, only host games for people you trust, and
 remember that every round is an agent session that counts against your usage.
