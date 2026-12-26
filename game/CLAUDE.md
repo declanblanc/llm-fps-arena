@@ -88,12 +88,16 @@ fairly (damage, pickups, scoring) should go through server logic in `server/game
 - No new npm packages and no external URLs (CDNs, fonts, images from the web). Generate textures with canvas and
   sounds with WebAudio. Available packages: `ws` (server), `three` (client).
 - Keep `package.json` `"type": "module"`.
+- The server runs in a sandbox: it can read the game's own files and use the network, but it can't write files, start
+  programs or read environment variables other than `GAME_PORT` and `GAME_MAP`. Keep state in memory.
 
 ## Automated deploy checks
 
-After you finish: `node --check` on every .js file; a link check of every browser module (missing files and
-misspelled named imports fail); and a smoke test that boots the server and connects two bots that move, shoot,
-chat and go through a round. If anything fails you get the errors and a chance to fix them.
+A syntax check; a link check of every browser module (missing files and misspelled named imports fail); and, on every map,
+a smoke test that boots the server and connects two bots that move, shoot, kill, chat and go through a round. If you have a
+`run_checks` tool, use it when your edits are done. The checks also run after you finish, and if anything fails you get the
+errors and a chance to fix them. They never open the page in a browser, so errors inside client functions go unnoticed:
+re-read your client code for undefined names.
 
 ## Style
 
