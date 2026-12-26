@@ -25,9 +25,9 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 
 function loadState() {
   try {
-    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], aiPausedUntil: 0, ...JSON.parse(fs.readFileSync(paths.state, 'utf8')) };
+    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], aiPausedUntil: 0, map: '', ...JSON.parse(fs.readFileSync(paths.state, 'utf8')) };
   } catch {
-    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], aiPausedUntil: 0 };
+    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], aiPausedUntil: 0, map: '' };
   }
 }
 let state;
@@ -64,6 +64,7 @@ let resultsWaiter = null;
 const votes = new Map(); // sha of a shipped change -> Set of clientIds voting to remove it
 const skipVotes = new Set(); // clientIds voting to end this round early, once the AI's change is ready
 let removing = null; // { sha, round } while a vote-out is being applied
+let mapSwitch = null; // promise while the game restarts on another map
 
 const game = new GameProcess();
 
@@ -117,6 +118,57 @@ function takeQueued() {
   const entry = state.queue.shift();
   saveState();
   return entry;
+}
+
+// ---------- map selection ----------
+// state.map is the map players picked, game.map the one running. Anyone can pick; a pick made during a round waits
+// until it's over, because switching restarts the game server.
+
+const mapName = (id) => game.maps.find((m) => m.id === id)?.name ?? id;
+const mapPending = () => game.maps.some((m) => m.id === state.map) && game.map !== state.map;
+
+function selectMap(client, id) {
+  if (!client.clientId || !game.maps.some((m) => m.id === id) || id === (mapPending() ? state.map : game.map)) return;
+  state.map = id;
+  saveState();
+  if (!mapPending()) toast(`${client.name} kept the map: ${mapName(id)}.`);
+  else toast(`${client.name} picked the map ${mapName(id)}${phase === 'playing' ? ' for the next round' : ''}.`);
+  pushState();
+  applyMap();
+}
+
+function applyMap() {
+  mapSwitch ||= switchMap()
+    .catch((err) => console.error('[map] switch failed:', err.message))
+    .finally(() => {
+      mapSwitch = null;
+      pushState();
+    });
+  return mapSwitch;
+}
+
+async function switchMap() {
+  while (mapPending()) {
+    // Let a deploy settle first, so its boot check isn't cut short.
+    if (deployPromise) await deployPromise.catch(() => {});
+    if (deployCheck) await deployCheck.promise;
+    // endRound() and removeFeature() call applyMap() again when they're done.
+    if (phase === 'playing' || resultsWaiter || removing || !mapPending()) return;
+    const from = game.map;
+    const to = state.map;
+    game.wantedMap = to;
+    try {
+      await game.restart();
+    } catch (err) {
+      console.error(`[map] game failed to start on ${to}:`, err.message);
+      game.wantedMap = state.map = from;
+      saveState();
+      await game.restart();
+      toast(`The game doesn't start on ${mapName(to)}, so the map stays the same.`, 'error');
+    }
+    game.send({ type: 'phase', phase, round: state.round });
+    broadcast({ type: 'reloadGame', deployId: ++deployCounter, reason: 'map' });
+  }
 }
 
 // ---------- vote to remove a feature ----------
@@ -217,6 +269,7 @@ async function removeFeature(entry) {
     // Never fight a deploy for the git repo: let the round's change land (and settle) first.
     if (deployPromise) await deployPromise.catch(() => {});
     if (deployCheck) await deployCheck.promise;
+    if (mapSwitch) await mapSwitch;
     // It may have gone away on its own while we waited (an automatic rollback, say).
     if (!(await liveHas(entry.sha))) {
       votes.delete(entry.sha);
@@ -274,6 +327,7 @@ async function removeFeature(entry) {
   } finally {
     removing = null;
     pushState();
+    applyMap();
     checkSkipVote();
   }
 }
@@ -302,6 +356,9 @@ function publicState() {
     votesNeeded: votesNeeded(),
     skipVote: canSkip() ? { voters: connectedPlayers().map((p) => p.clientId).filter((id) => skipVotes.has(id)) } : null,
     removing,
+    maps: game.maps,
+    map: game.map,
+    nextMap: mapPending() ? state.map : null,
     leaderboard: board,
     settings: { promptSeconds: config.promptSeconds, roundSeconds: config.roundSeconds, mock: config.aiMock },
   };
@@ -457,6 +514,7 @@ async function endRound() {
   job = null;
   currentRequest = null;
   if (result?.ok) {
+    if (mapPending()) game.wantedMap = state.map; // the deploy restarts the game anyway
     deployPromise = deploy(request, result).finally(() => {
       deployPromise = null;
     });
@@ -475,6 +533,7 @@ async function endRound() {
     }
   }
   pushState();
+  applyMap();
 }
 
 async function afterIntermission() {
@@ -738,6 +797,9 @@ metaWss.on('connection', (ws) => {
       case 'voteSkip':
         toggleSkipVote(client);
         break;
+      case 'selectMap':
+        selectMap(client, String(msg.id || '').slice(0, 40));
+        break;
       case 'boot':
         onBootReport(client, msg);
         break;
@@ -771,6 +833,7 @@ async function main() {
   await assertPortFree(config.gamePort, '127.0.0.1');
   await ensureLive();
   state = loadState();
+  game.wantedMap = state.map;
 
   // If live code can't start (e.g. the supervisor died mid-deploy), walk back through history.
   for (let attempt = 0; ; attempt++) {

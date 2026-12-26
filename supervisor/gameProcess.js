@@ -6,6 +6,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 
+// The maps a game server announces in its `ready` message. That code is AI-editable, so take nothing for granted.
+export function readMaps(msg) {
+  if (!Array.isArray(msg.maps)) return [];
+  return msg.maps
+    .filter((m) => m && typeof m.id === 'string' && m.id)
+    .slice(0, 12)
+    .map((m) => ({ id: m.id.slice(0, 40), name: String(m.name || m.id).slice(0, 40), about: String(m.about || '').slice(0, 80) }));
+}
+
 export class GameProcess extends EventEmitter {
   constructor() {
     super();
@@ -13,6 +22,9 @@ export class GameProcess extends EventEmitter {
     this.ready = false;
     this.output = '';
     this.stopping = false;
+    this.wantedMap = ''; // map id to start with; the game falls back to its default if it doesn't know it
+    this.map = null; // map id it's actually running
+    this.maps = []; // [{ id, name, about }]; empty if this version of the game can't switch maps
     fs.mkdirSync(config.paths.logs, { recursive: true });
     this.logStream = fs.createWriteStream(path.join(config.paths.logs, 'game.log'), { flags: 'a' });
   }
@@ -25,7 +37,7 @@ export class GameProcess extends EventEmitter {
       this.stopping = false;
       const child = fork(path.join(dir, 'server', 'index.js'), [], {
         cwd: dir,
-        env: { ...process.env, GAME_PORT: String(config.gamePort) },
+        env: { ...process.env, GAME_PORT: String(config.gamePort), GAME_MAP: this.wantedMap },
         execArgv: [],
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       });
@@ -49,6 +61,8 @@ export class GameProcess extends EventEmitter {
       child.on('message', (msg) => {
         if (msg?.type === 'ready' && !this.ready) {
           this.ready = true;
+          this.maps = readMaps(msg);
+          this.map = this.maps.some((m) => m.id === msg.map) ? msg.map : null;
           clearTimeout(timeout);
           resolve();
         }

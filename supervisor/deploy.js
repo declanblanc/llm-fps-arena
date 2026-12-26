@@ -6,6 +6,7 @@ import { execFile, fork } from 'node:child_process';
 import { promisify } from 'node:util';
 import WebSocket from 'ws';
 import { config } from './config.js';
+import { readMaps } from './gameProcess.js';
 
 const exec = promisify(execFile);
 const { live, staging, seed, runtime } = config.paths;
@@ -136,18 +137,25 @@ export async function validate(dir = staging) {
   }
   if (errors.length) return { ok: false, errors };
 
-  errors.push(...(await smokeTest(dir)));
+  // Every map gets a run: players can switch to any of them later, when nothing would roll this change back.
+  const first = await smokeTest(dir);
+  errors.push(...first.errors);
+  for (const { id } of first.maps) {
+    if (errors.length) break;
+    if (id !== first.map) errors.push(...(await smokeTest(dir, id)).errors.map((e) => `On map "${id}": ${e}`));
+  }
   return { ok: errors.length === 0, errors };
 }
 
 // Boots the game server from `dir` on a spare port and pokes it with two bots.
-export async function smokeTest(dir) {
+// Returns the errors, the map it ran on and all the maps it offers.
+export async function smokeTest(dir, map = '') {
   const errors = [];
   const port = 4300 + Math.floor(Math.random() * 600);
   let output = '';
   const child = fork(path.join(dir, 'server', 'index.js'), [], {
     cwd: dir,
-    env: { ...process.env, GAME_PORT: String(port), SMOKE_TEST: '1' },
+    env: { ...process.env, GAME_PORT: String(port), GAME_MAP: map, SMOKE_TEST: '1' },
     execArgv: [],
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
@@ -228,5 +236,6 @@ export async function smokeTest(dir) {
     child.kill('SIGKILL');
   }
   if (errors.length && output.trim()) errors.push(`Game server output:\n${output.trim()}`);
-  return errors;
+  const ready = ipc.find((m) => m?.type === 'ready') || {};
+  return { errors, map: ready.map, maps: readMaps(ready) };
 }

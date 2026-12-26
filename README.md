@@ -52,6 +52,17 @@ commit on top. Patch notes are in-game (top right).
 WASD move · Space jump (hold to bunny hop) · Shift/C crouch (slide while running) · 1/2/3 or mouse wheel to switch weapons
 LMB shoot · RMB aim/scope · R reload · Tab scoreboard · T chat · F8 graphics quality · F9 vote to end the round (once the AI is done) · Esc free the mouse
 
+## Maps
+
+- **Sandbox Arena**: the original freight yard around a central tower.
+- **Dust Town**: a Counter-Strike style desert town with two bomb sites, tunnels, mid doors, long and a catwalk. Jump
+  pads lead to the roof.
+
+Anyone can pick the map, in the lobby or with the **Map** button (top right). A pick made during a round applies once the
+round is over. The choice is kept between rounds and restarts. Every change by the AI is tested on all maps.
+
+To add a map, put a file in `game/shared/maps/` and list it in `game/shared/map.js`.
+
 ## Graphics
 
 The seed game renders in HDR with physically based materials, light baked on the GPU when the page loads, ambient

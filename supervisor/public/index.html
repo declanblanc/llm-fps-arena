@@ -31,16 +31,29 @@
       </div>
     </div>
 
-    <button id="notes-btn" class="interactive" hidden>Patch notes</button>
+    <div id="corner">
+      <button id="map-btn" class="interactive" title="Choose a map" hidden></button>
+      <button id="notes-btn" class="interactive" hidden>Patch notes</button>
+    </div>
     <div id="notes" class="interactive" hidden>
       <div class="notes-head"><span>Patch notes</span><button id="notes-close" class="ghost">✕</button></div>
       <div id="notes-list"></div>
+    </div>
+
+    <div id="maps" class="interactive" hidden>
+      <div class="notes-head"><span>Map</span><button id="maps-close" class="ghost">✕</button></div>
+      <div class="map-list"></div>
+      <p id="maps-hint" class="dim"></p>
     </div>
 
     <div id="lobby" class="card interactive" hidden>
       <h2>Lobby</h2>
       <p>Warm up while friends join. Each round, one player tells the AI a feature to build. You play while it codes, and it goes live next round.</p>
       <div id="lobby-players"></div>
+      <div id="lobby-maps" hidden>
+        <h3>Map</h3>
+        <div class="map-list"></div>
+      </div>
       <button id="start-btn">Start round</button>
       <p class="hint">Press Esc to free your mouse.</p>
     </div>

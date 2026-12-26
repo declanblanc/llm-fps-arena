@@ -155,9 +155,10 @@ function handle(msg) {
         deploy: 'New version deployed! Reloading the game…',
         rollback: 'Restoring the previous version…',
         revert: 'Feature voted out. Reloading the game…',
+        map: 'Switching maps…',
         restore: 'Deploy failed. Restoring the previous version…',
       }[msg.reason] || 'Reloading the game…';
-      toast(text, msg.reason === 'deploy' || msg.reason === 'revert' ? 'good' : 'error');
+      toast(text, ['deploy', 'revert', 'map'].includes(msg.reason) ? 'good' : 'error');
       loadFrame(msg.deployId);
       break;
     }
@@ -201,6 +202,7 @@ function render() {
   }
   promptWasVisible = myTurn;
 
+  renderMaps();
   renderIntermission();
   renderTicker();
   renderNotes();
@@ -314,6 +316,33 @@ function renderIntermission() {
   $('im-ai').innerHTML = ai;
 }
 
+// Map choice, in the lobby and behind the map button. Hidden when the running game has only one map.
+function renderMaps() {
+  const maps = state.maps || [];
+  const show = maps.length > 1;
+  $('map-btn').hidden = !show;
+  $('lobby-maps').hidden = !show;
+  if (!show) {
+    $('maps').hidden = true;
+    return;
+  }
+  const picked = state.nextMap || state.map;
+  $('map-btn').innerHTML = `Map<span>: ${esc(maps.find((m) => m.id === state.map)?.name ?? '?')}</span>`;
+  $('maps-hint').textContent = state.phase === 'playing' ? 'A new map starts after this round.' : 'Switching reloads the game for everyone.';
+  const html = maps
+    .map((m) => {
+      const note = m.id === state.nextMap ? '<i>Up next</i>' : m.id === state.map && state.nextMap ? '<i>Playing now</i>' : '';
+      return `<button class="map${m.id === picked ? ' on' : ''}" type="button" data-id="${esc(m.id)}" aria-pressed="${m.id === picked}"><b>${esc(m.name)}</b><span>${esc(m.about)}</span>${note}</button>`;
+    })
+    .join('');
+  for (const list of document.querySelectorAll('.map-list')) {
+    if (list.dataset.html === html) continue; // don't replace buttons someone may be clicking
+    list.dataset.html = html;
+    list.innerHTML = html;
+    for (const btn of list.children) btn.onclick = () => send({ type: 'selectMap', id: btn.dataset.id });
+  }
+}
+
 const voteFor = (sha) => state?.votes?.find((v) => v.sha === sha);
 
 function renderNotes() {
@@ -425,10 +454,19 @@ frame.addEventListener('load', () => {
 $('start-btn').onclick = () => send({ type: 'start' });
 $('notes-btn').onclick = () => {
   $('notes').hidden = !$('notes').hidden;
+  $('maps').hidden = true;
   renderNotes();
 };
 $('notes-close').onclick = () => {
   $('notes').hidden = true;
+};
+
+$('map-btn').onclick = () => {
+  $('maps').hidden = !$('maps').hidden;
+  $('notes').hidden = true;
+};
+$('maps-close').onclick = () => {
+  $('maps').hidden = true;
 };
 
 $('name-input').value = name;
