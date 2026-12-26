@@ -10,6 +10,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import httpProxy from 'http-proxy';
 import { WebSocketServer } from 'ws';
+import { serveStatic } from './static.js';
 import { config } from './config.js';
 import { authEnabled, handleLogin, isAuthed } from './auth.js';
 import { ensureLive, liveHead, promote, rollbackTo, revertCommit, liveHas, git, seedGame } from './deploy.js';
@@ -30,7 +31,8 @@ const DEPARTURE_GRACE_MS = 4000;
 const HEARTBEAT_MS = 30000;
 const BOOT_CHECK_EXTENSIONS = 2;
 const MAX_MESSAGE_BYTES = 64 * 1024;
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
+const THREE_MAX_AGE = 24 * 60 * 60;
+const WS_COMPRESSION = { threshold: 1024, zlibDeflateOptions: { level: 1, memLevel: 7 }, serverMaxWindowBits: 13 };
 
 // ---------- persistent state ----------
 
@@ -874,36 +876,31 @@ proxy.on('error', (err, req, res) => {
   }
 });
 
-function serveFile(res, baseDir, relPath, cache = 'no-store') {
-  const file = path.join(baseDir, path.normalize(relPath));
-  if (!file.startsWith(baseDir + path.sep)) {
-    res.writeHead(403);
-    return res.end();
-  }
-  fs.readFile(file, (err, data) => {
-    if (err) {
-      res.writeHead(404);
-      return res.end('not found');
-    }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cache });
-    res.end(data);
-  });
+async function preloadLinks() {
+  const folders = ['client', 'shared', 'shared/maps'];
+  const listings = await Promise.all(folders.map((dir) => fsp.readdir(path.join(paths.live, dir)).catch(() => [])));
+  const modules = listings.flatMap((names, i) => names.filter((n) => n.endsWith('.js')).map((n) => `/${folders[i]}/${n}`));
+  return ['/vendor/three/build/three.module.js', '/vendor/three/build/three.core.js', ...modules]
+    .map((href) => `<link rel="modulepreload" href="${encodeURI(href)}">`)
+    .join('');
 }
 
-// Fetch the game page and inject the error guard before any game script runs.
 function servePlay(req, res) {
+  const preloads = preloadLinks();
   const upstream = http.get({ host: '127.0.0.1', port: config.gamePort, path: req.url, headers: { accept: 'text/html' } }, (up) => {
     let body = '';
     up.on('error', () => res.destroy());
     up.setEncoding('utf8');
     up.on('data', (d) => (body += d));
-    up.on('end', () => {
+    up.on('end', async () => {
       if (up.statusCode !== 200) {
         res.writeHead(up.statusCode === 404 ? 502 : up.statusCode, { 'Content-Type': 'text/html; charset=utf-8' });
         return res.end(up.statusCode === 404 ? RESTARTING_PAGE : body);
       }
       const guard = '<script src="/__meta/guard.js"></script>';
-      const html = /<head[^>]*>/i.test(body) ? body.replace(/<head[^>]*>/i, (m) => m + guard) : guard + body;
+      const guarded = /<head[^>]*>/i.test(body) ? body.replace(/<head[^>]*>/i, (m) => m + guard) : guard + body;
+      const links = await preloads;
+      const html = guarded.replace(/<\/head>/i, (m) => links + m);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(html);
     });
@@ -928,14 +925,17 @@ const server = http.createServer((req, res) => {
   if (req.url === '/__login') return res.writeHead(303, { Location: '/' }).end();
   const p = requestPath(req);
   if (p === null) return res.writeHead(400).end('bad request');
-  if (p === '/' || p === '/index.html') return serveFile(res, paths.public, 'index.html');
-  if (p.startsWith('/__meta/')) return serveFile(res, paths.public, p.slice('/__meta/'.length));
-  if (p.startsWith('/vendor/three/')) return serveFile(res, paths.three, p.slice('/vendor/three/'.length), 'public, max-age=3600');
+  if (p === '/' || p === '/index.html') return serveStatic(req, res, paths.public, 'index.html');
+  if (p.startsWith('/__meta/')) return serveStatic(req, res, paths.public, p.slice('/__meta/'.length));
+  if (p.startsWith('/vendor/three/')) return serveStatic(req, res, paths.three, p.slice('/vendor/three/'.length), { maxAge: THREE_MAX_AGE });
   if (p === '/play' || p === '/play/') return servePlay(req, res);
-  proxy.web(req, res);
+  const toGame = () => proxy.web(req, res);
+  const [, folder, file] = /^\/(client|shared)\/(.+)/.exec(p) ?? [];
+  if (folder) return serveStatic(req, res, path.join(paths.live, folder), file, { onMissing: toGame });
+  toGame();
 });
 
-const metaWss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
+const metaWss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: WS_COMPRESSION });
 server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => {});
   if (!isAuthed(req)) return socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
