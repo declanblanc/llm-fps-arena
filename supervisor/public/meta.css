@@ -83,6 +83,21 @@ button.ghost { background: rgba(255,255,255,.12); color: #fff; box-shadow: none;
 #skip-btn.on { background: #2f855a; color: #fff; box-shadow: 0 3px 0 #1c5237; }
 #skip-count { font-weight: 700; opacity: .8; font-variant-numeric: tabular-nums; }
 
+/* Sits between the patch notes button and the game's killfeed (which starts at 120px). */
+#usage {
+  position: absolute; right: 12px; top: 50px; width: 250px;
+  background: rgba(10, 13, 20, .78); border-radius: 8px; padding: 6px 10px; font-size: 11px; line-height: 15px; font-weight: 700;
+}
+.us-head { display: flex; justify-content: space-between; color: #ffd166; letter-spacing: .5px; white-space: nowrap; }
+#us-note { color: #fff; opacity: .75; letter-spacing: 0; }
+#usage.out #us-note { color: #ff9b9b; opacity: 1; }
+.us-row { display: grid; grid-template-columns: 48px 1fr 34px; align-items: center; gap: 6px; }
+.us-row b { text-align: right; font-variant-numeric: tabular-nums; }
+.us-bar { height: 7px; border-radius: 999px; background: rgba(255,255,255,.16); overflow: hidden; }
+.us-bar i { display: block; height: 100%; border-radius: 999px; background: #6ee36e; }
+.us-row.warn .us-bar i { background: #ffd166; }
+.us-row.bad .us-bar i { background: #ff6b6b; }
+
 #corner { position: absolute; right: 12px; top: 12px; display: flex; align-items: center; gap: 8px; }
 #map-btn { padding: 7px 14px; font-size: 13px; background: rgba(10, 13, 20, .78); color: #fff; box-shadow: none; }
 @media (max-width: 1400px) { #map-btn span { display: none; } } /* leaves room for the round banner */

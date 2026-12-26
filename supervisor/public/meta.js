@@ -203,6 +203,7 @@ function render() {
   promptWasVisible = myTurn;
 
   renderMaps();
+  renderUsage();
   renderIntermission();
   renderTicker();
   renderNotes();
@@ -314,6 +315,29 @@ function renderIntermission() {
     ai += `<p class="dim">${s.queue.length} request${s.queue.length === 1 ? '' : 's'} waiting${when}: ${s.queue.map((q) => `${esc(q.requester)} (round ${q.round})`).join(', ')}</p>`;
   }
   $('im-ai').innerHTML = ai;
+}
+
+// "1:40 AM", with the weekday in front when it isn't within the next day.
+const resetTime = (at) =>
+  (at - Date.now() > 86400000 ? `${new Date(at).toLocaleDateString([], { weekday: 'short' })} ` : '') + clockTime(at);
+
+// How much of the host's AI plan is used up. When a bar is full, new requests wait until it resets.
+function renderUsage() {
+  const limits = state.aiUsage || [];
+  $('usage').hidden = !limits.length;
+  if (!limits.length) return;
+  const tightest = limits.reduce((a, b) => (b.percent > a.percent ? b : a));
+  const out = !!state.aiPausedUntil || tightest.percent >= 100;
+  const resetsAt = state.aiPausedUntil || tightest.resetsAt;
+  $('usage').classList.toggle('out', out);
+  $('us-note').textContent = resetsAt ? `${out ? 'Out until' : `${tightest.label} resets`} ${resetTime(resetsAt)}` : out ? 'Out of usage' : '';
+  $('us-rows').innerHTML = limits
+    .map((l) => {
+      const pct = Math.max(0, Math.min(100, Math.round(l.percent)));
+      const level = pct >= 90 ? ' bad' : pct >= 70 ? ' warn' : '';
+      return `<div class="us-row${level}"><span>${esc(l.label)}</span><div class="us-bar"><i style="width:${pct}%"></i></div><b>${pct}%</b></div>`;
+    })
+    .join('');
 }
 
 // Map choice, in the lobby and behind the map button. Hidden when the running game has only one map.

@@ -26,6 +26,8 @@ function describeTool(cwd, name, input = {}) {
   }
 }
 
+const LIMIT_LABELS = { session: 'Session', weekly_all: 'Week' };
+
 export const claude = {
   name: 'claude',
   label: 'Claude',
@@ -79,5 +81,33 @@ export const claude = {
     if (result === null) throw new Error(`Claude exited (code ${code}) without a result. ${stderr.slice(-800)}`);
     if (isError) throw new Error(`Claude reported an error: ${String(result).slice(0, 800)}`);
     return { sessionId, result };
+  },
+
+  // Plan limits as [{label, percent, resetsAt}], or null if the account has none. `/usage` is answered by the CLI
+  // itself, so this doesn't use up any tokens.
+  async usage() {
+    let limits = null;
+    await runJsonl({
+      bin: config.claudeBin,
+      args: [
+        '-p',
+        '--output-format', 'stream-json',
+        '--verbose',
+        '--tools', '',
+        '--strict-mcp-config',
+        '--no-session-persistence',
+        '--setting-sources', 'project',
+      ],
+      cwd: config.paths.runtime,
+      stdin: '/usage',
+      signal: AbortSignal.timeout(20000),
+      onMessage: (msg) => {
+        limits = msg.usage_report?.rate_limits?.limits ?? limits;
+      },
+    });
+    const known = (limits ?? [])
+      .filter((l) => LIMIT_LABELS[l.kind] && Number.isFinite(l.percent))
+      .map((l) => ({ label: LIMIT_LABELS[l.kind], percent: l.percent, resetsAt: Date.parse(l.resets_at) || null }));
+    return known.length ? known : null;
   },
 };

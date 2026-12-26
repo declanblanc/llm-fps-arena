@@ -42,7 +42,10 @@ Open the URL, enter a name, and click **Start round** in the lobby.
    reverts that commit out of `runtime/live`, keeping everything built after it. The reverted code runs the same
    deploy checks, and if the game can't run without it (or later features are built on top of it), the removal is
    refused and nothing changes. Otherwise the server restarts and everyone's game reloads without the feature.
-7. **Retries**: if the AI never really got to run — the account hit a usage limit, or the CLI died — the request isn't lost. It goes to the front of a queue and runs again in a later round (3 tries max), before anyone is asked for a new one. When the error names a reset time ("resets 12:10am"), the supervisor stops calling the AI until then and banks each round's request instead, up to 5. Changes that simply failed the deploy checks are not retried.
+7. **Retries**: if the AI never really got to run — the account hit a usage limit, or the CLI died — the request isn't lost. It goes to the front of a queue and runs again in a later round (3 tries max), before anyone is asked for a new one. While the account's actual usage is at 100%, the supervisor doesn't call the AI and banks each round's request instead, up to 5. Usage is re-read every minute, so an early reset is picked up right away. If usage can't be read (Codex, API-key billing), it goes by the reset time in the error ("resets 12:10am"). Changes that simply failed the deploy checks are not retried.
+
+**AI usage** (top right) shows how much of the host's Claude plan is used up, for the current session and the week, and
+when it resets. Once a bar is full, requests are queued until then. It's hidden with Codex or API-key billing.
 
 Every shipped feature is a git commit in `runtime/live` (`git -C runtime/live log`), and every vote-out is a revert
 commit on top. Patch notes are in-game (top right).

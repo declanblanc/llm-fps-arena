@@ -15,6 +15,7 @@ import { authEnabled, handleLogin, isAuthed } from './auth.js';
 import { ensureLive, liveHead, promote, rollbackTo, revertCommit, liveHas, validate, git } from './deploy.js';
 import { GameProcess } from './gameProcess.js';
 import { AiJob, classifyFailure } from './ai.js';
+import { UsageMonitor } from './usage.js';
 
 const { paths } = config;
 const MAX_QUEUE = 5; // banked requests waiting for the AI
@@ -25,9 +26,9 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 
 function loadState() {
   try {
-    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], aiPausedUntil: 0, map: '', ...JSON.parse(fs.readFileSync(paths.state, 'utf8')) };
+    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], map: '', ...JSON.parse(fs.readFileSync(paths.state, 'utf8')) };
   } catch {
-    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], aiPausedUntil: 0, map: '' };
+    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], map: '' };
   }
 }
 let state;
@@ -67,6 +68,17 @@ let removing = null; // { sha, round } while a vote-out is being applied
 let mapSwitch = null; // promise while the game restarts on another map
 
 const game = new GameProcess();
+const usage = new UsageMonitor({
+  isActive: () => connectedPlayers().length > 0,
+  onChange: () => pushState(),
+  // Full after a MOCK_LIMIT request, until the reset time it named
+  mockUsage: () => [
+    usage.hit?.until > Date.now()
+      ? { label: 'Session', percent: 100, resetsAt: usage.hit.until }
+      : { label: 'Session', percent: (state.round * 20) % 100, resetsAt: Date.now() + 2 * 3600000 },
+    { label: 'Week', percent: Math.min(100, state.round * 5), resetsAt: Date.now() + 4 * 86400000 },
+  ],
+});
 
 const cleanName = (n) => String(n || '').replace(/[^\w \-.!?]/g, '').trim().slice(0, 20) || 'Player';
 const later = (ms, fn) => timers.push(setTimeout(fn, ms));
@@ -101,7 +113,7 @@ function toast(text, kind = 'info') {
 // A request that never reached the AI (usage limit, dead CLI) is banked here instead of being lost,
 // and runs in a later round in place of asking someone for a new one.
 
-const pausedUntil = () => (state.aiPausedUntil > Date.now() ? state.aiPausedUntil : 0);
+const pausedUntil = () => usage.blockedUntil;
 const clockLabel = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 function queueRequest({ prompt, requester, round, attempts = 0 }, front = false) {
@@ -351,6 +363,7 @@ function publicState() {
     lastRound,
     queue: state.queue.map((q) => ({ requester: q.requester, prompt: q.prompt, round: q.round })),
     aiPausedUntil: pausedUntil() || null,
+    aiUsage: usage.limits,
     changelog: state.changelog.slice(-40),
     votes: [...votes].map(([sha, voters]) => ({ sha, voters: [...voters] })),
     votesNeeded: votesNeeded(),
@@ -458,6 +471,9 @@ function startRound(promptText, queued = null) {
     j.on('log', (entry) => broadcast({ type: 'aiLog', entry }));
     j.on('status', () => pushState());
     j.on('done', (result) => {
+      const { retryAfter } = result.ok ? {} : classifyFailure(result.error);
+      if (retryAfter) usage.hitLimit(retryAfter);
+      else usage.refresh();
       console.log(`[ai] round ${j.round} done ok=${result.ok} ${result.ok ? result.summary : result.error.split('\n')[0]}`);
       // Overtime is only waiting on the AI, so it ends here. Otherwise the round plays on unless players vote to end it.
       if (phase === 'playing' && job === j && overtime) return endRound();
@@ -491,6 +507,7 @@ async function endRound() {
   if (phase !== 'playing') return;
   clearTimers();
   overtime = false;
+  if (pausedUntil()) usage.refresh(); // so the next round knows if the AI is back
   const j = job;
   const request = currentRequest;
   const result = j?.result ?? null;
@@ -520,15 +537,14 @@ async function endRound() {
     });
   } else if (request) {
     const error = result?.error ?? 'No result';
-    const { retryable, retryAfter } = classifyFailure(error);
-    if (retryAfter) state.aiPausedUntil = Math.max(state.aiPausedUntil || 0, retryAfter);
+    const { retryable } = classifyFailure(error);
     const attempts = (request.attempts ?? 0) + 1;
     const retrying = retryable && attempts < MAX_ATTEMPTS && queueRequest({ ...request, attempts }, true);
     addChangelog({ ...request, ok: false, error, retrying });
     if (retrying) {
       lastRound.retrying = true;
       toast(pausedUntil()
-        ? `${request.requester}'s request is queued for a retry when the AI is back at ${clockLabel(state.aiPausedUntil)}.`
+        ? `${request.requester}'s request is queued for a retry when the AI is back at ${clockLabel(pausedUntil())}.`
         : `${request.requester}'s request will be retried next round.`);
     }
   }
@@ -774,6 +790,7 @@ metaWss.on('connection', (ws) => {
         send(ws, publicState());
         if (job) send(ws, { type: 'aiLogBacklog', entries: job.log.slice(-60) });
         pushState();
+        usage.poll();
         checkVotes();
         break;
       case 'setName':
@@ -781,7 +798,9 @@ metaWss.on('connection', (ws) => {
         pushState();
         break;
       case 'start':
-        if (phase === 'lobby' && client.clientId) startPrompting();
+        if (phase !== 'lobby' || !client.clientId) break;
+        usage.refresh();
+        startPrompting();
         break;
       case 'submitPrompt': {
         const text = String(msg.text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
@@ -833,6 +852,7 @@ async function main() {
   await assertPortFree(config.gamePort, '127.0.0.1');
   await ensureLive();
   state = loadState();
+  delete state.aiPausedUntil; // older versions stored it; usage.js works it out from actual usage now
   game.wantedMap = state.map;
 
   // If live code can't start (e.g. the supervisor died mid-deploy), walk back through history.
@@ -850,6 +870,7 @@ async function main() {
     }
   }
 
+  usage.start();
   server.listen(config.port, '0.0.0.0', () => {
     const lan = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
     console.log(`\n  LLM Arena running${config.aiMock ? ' (MOCK AI)' : ''}`);
