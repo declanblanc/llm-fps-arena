@@ -99,10 +99,10 @@ To add a map, put a file in `game/shared/maps/` and list it in `game/shared/map.
 ## Graphics
 
 The seed game renders in HDR with physically based materials, light baked on the GPU when the page loads, ambient
-occlusion, light shafts, ray-traced puddle reflections and bloom. Quality starts at High and drops a level by itself if
-the frame rate stays under 50; F8 cycles Low / Medium / High / Ultra. It needs WebGL 2 with hardware acceleration.
+occlusion, light shafts, ray-traced puddle reflections and bloom. Quality starts at High, drops by itself if
+the frame rate stays under 50 and comes back when there's room; F8 cycles Low / Medium / High / Ultra. It needs WebGL 2 with hardware acceleration.
 
-Textures, models and fonts live in `game/client/assets` (about 7 MB, cached by the browser between rounds). They are
+Textures, models and fonts live in `game/client/assets` (about 4.5 MB, cached by the browser between rounds). They are
 free to use: see [CREDITS.md](game/client/assets/CREDITS.md).
 
 Changes to `game/` only reach a running arena after `npm run reset`, which archives the current game and starts a new one without the
@@ -146,8 +146,14 @@ Environment variables:
 
 ```
 supervisor/   stable process the AI never edits: round loop, proxy, AI jobs, checks, deploy/rollback, overlay UI
+  index.js    wires these together and builds the state players see
+  rounds.js   the round loop, requests and the AI job      votes.js     removing features, ending rounds early, resets
+  releases.js everything that changes or restarts the live game, one operation at a time
+  clients.js  overlay connections and player identity      store.js     what's saved in state.json
+  http.js     pages, files and the proxy to the game
   providers/  one module per agent CLI (claude.js, codex.js): how to spawn it, sandbox it, and read its event stream
-game/         the seed game (three.js client + Node server) and CLAUDE.md, the AI's guide to the codebase
+game/         the seed game (three.js client + Node server) and CLAUDE.md, the AI's guide to the codebase.
+              Features go in client/features/ and server/features/, which are loaded automatically
               (copied to AGENTS.md in staging when Codex is the provider)
 runtime/      created at startup: live/ (git repo that serves the game), staging/ (AI workspace), state.json, logs/,
               archives/ (old games)
