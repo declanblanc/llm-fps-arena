@@ -279,8 +279,8 @@ export class GameRoom {
     p.hp = PLAYER.maxHealth;
     p.alive = true;
     p.spawnProtectUntil = Date.now() + SPAWN_PROTECTION_MS;
-    this.send(p, { type: 'respawn', p: p.pos, yaw: Math.atan2(p.pos[0], p.pos[2]) });
     this.hooks.emit('spawn', p);
+    this.send(p, { type: 'respawn', p: p.pos, yaw: Math.atan2(p.pos[0], p.pos[2]) });
   }
 
   // Spawn point farthest from the nearest living enemy
