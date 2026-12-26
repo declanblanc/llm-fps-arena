@@ -148,7 +148,7 @@ async function smokeTest(dir, map = '', onMaps = () => {}) {
     if (exitCode !== null) throw new Error(`Game server crashed during the bot test (code ${exitCode}).`);
     if (!a.msgs.some((m) => m.type === 'snap')) errors.push('Clients never received a "snap" message.');
     if (!ipc.some((m) => m?.type === 'roundResults')) errors.push('Game server did not send {type:"roundResults"} over IPC when the phase left "playing".');
-    if (/\b(TypeError|ReferenceError|SyntaxError|RangeError|ERR_ACCESS_DENIED)\b/.test(output)) errors.push('Errors were logged by the game server.');
+    if (/^\[feature\]|\b(TypeError|ReferenceError|SyntaxError|RangeError|ERR_ACCESS_DENIED)\b/m.test(output)) errors.push('Errors were logged by the game server.');
   } catch (err) {
     errors.push(err.message);
   } finally {

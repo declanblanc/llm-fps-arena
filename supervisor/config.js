@@ -23,7 +23,7 @@ export const config = {
   codexBin: process.env.CODEX_BIN || 'codex',
   paths: {
     root: ROOT,
-    seed: path.join(ROOT, 'game'),
+    seed: path.resolve(process.env.SEED_DIR || path.join(ROOT, 'game')),
     runtime: RUNTIME,
     live: path.join(RUNTIME, 'live'),
     staging: path.join(RUNTIME, 'staging'),
