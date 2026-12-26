@@ -87,6 +87,7 @@ export default (game) => {
 | `room.share(name, value)` | state everyone sees, sent now and to anyone who joins later. Call it when it changes, not every tick |
 | `room.send(p, msg)`, `room.broadcast(msg, exceptId)` | one-off messages |
 | `room.damage(target, amount, attacker, weaponId, head)` | `attacker` gets the kill, null for nobody. Attackers can't hurt someone who just spawned |
+| `room.addWeapon(def)` | see Weapon below |
 | `room.addBot(name)`, `room.removePlayer(p)` | a player without a connection. Move it by setting `pos`, `vel`, `yaw` on every tick |
 
 `room.players` is a Map of `{id, name, bot, pos, vel, yaw, pitch, crouch, weapon, hp, alive, kills, deaths, …}`. Add your own
@@ -103,6 +104,7 @@ fields to players if you need them.
 | `game.on('fire', (shot) => …)` | the player fired: `{weapon, origin, dir, muzzle}`. Set `shot.handled = true` to replace the bullets, e.g. with a projectile. The server and other players then hear nothing of the shot, so send your own message |
 | `game.on('msg:<type>', (msg) => …)` | any server message, core ones included, after the game itself has handled it |
 | `game.on('shared:<name>', (value) => …)` | what the server passed to `room.share` |
+| `game.addWeapon(def, buildModel)` | see Weapon below |
 | `game.net.send({type, …})` | to the server. `type: 'fx'` goes to all other players as is, with `from` added: enough for cosmetic things |
 | `game.input.isHeld(code)`, `wasPressed(code)` | search client/ for the key first, so two features don't share one |
 | `game.hud.slot('top' / 'left' / 'right')` | a new element in the HUD. Write to it with `setText`, `setHtml` from client/hud.js |
@@ -114,8 +116,10 @@ deploy, the whole change is rejected.
 
 ### Other changes
 
-- **Weapon**: add it to `WEAPONS` in shared/weapons.js, sound and timing included. That's enough to play with it: the model
-  falls back to the rifle. For its own model, add a builder to `BUILDERS` in client/gunmodels.js.
+- **Weapon**: define it in shared/features/<name>.js with the same fields as the ones in shared/weapons.js, sound and timing
+  included. Then call `room.addWeapon(DEF)` in the server feature and `game.addWeapon(DEF, buildModel)` in the client feature.
+  Don't add it to `WEAPONS`: two weapons there can't be voted out separately. A taken `key` is replaced by the next free number.
+  `buildModel` is optional (the rifle's model is used without it) and works like the builders in client/gunmodels.js.
 - **Movement or health tuning**: shared/constants.js.
 - **Map geometry**: push boxes in a shared/maps/ file. Collision, rendering, bullets and baked lighting all use `MAP.boxes`.
   Pick a `tex` from the list at the top of shared/map.js.

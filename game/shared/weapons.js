@@ -94,3 +94,11 @@ export const WEAPONS = {
 export const weaponById = (id) => (typeof id === 'string' && Object.hasOwn(WEAPONS, id) ? WEAPONS[id] : null);
 
 export const LOADOUT = Object.keys(WEAPONS);
+
+export function addWeapon(def) {
+  if (Object.hasOwn(WEAPONS, def.id)) throw new Error(`There is already a weapon called "${def.id}"`);
+  const taken = Object.values(WEAPONS).map((w) => w.key);
+  const key = [def.key, ...'123456789'].map(String).find((k) => /^[1-9]$/.test(k) && !taken.includes(k));
+  WEAPONS[def.id] = { ...def, key };
+  LOADOUT.push(def.id);
+}

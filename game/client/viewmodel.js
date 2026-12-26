@@ -156,22 +156,7 @@ export class ViewModel {
     this.holder = new THREE.Group();
     this.scene.add(this.holder);
     this.guns = {};
-    for (const def of Object.values(WEAPONS)) {
-      const rig = new THREE.Group();
-      const gun = buildGun(def.id);
-      rig.add(gun);
-      const { grip, support } = gun.userData;
-      rig.right = buildArm('y', new THREE.Vector3(0.11, -0.17, 0.36), 1);
-      rig.right.position.set(...grip);
-      rig.left = buildArm('z', new THREE.Vector3(-0.17, -0.26, 0.3), -1);
-      rig.left.position.set(...support);
-      rig.leftHome = rig.left.position.clone();
-      rig.add(rig.right, rig.left);
-      rig.gun = gun;
-      rig.visible = false;
-      this.holder.add(rig);
-      this.guns[def.id] = rig;
-    }
+    for (const id of Object.keys(WEAPONS)) this.addGun(id);
 
     const flashMat = new THREE.MeshBasicMaterial({
       map: flashTexture(),
@@ -209,6 +194,23 @@ export class ViewModel {
     this.air = 0;
     this.cycleT = 1;
     this.sprint = 0;
+  }
+
+  addGun(id) {
+    const rig = new THREE.Group();
+    const gun = buildGun(id);
+    rig.add(gun);
+    const { grip, support } = gun.userData;
+    rig.right = buildArm('y', new THREE.Vector3(0.11, -0.17, 0.36), 1);
+    rig.right.position.set(...grip);
+    rig.left = buildArm('z', new THREE.Vector3(-0.17, -0.26, 0.3), -1);
+    rig.left.position.set(...support);
+    rig.leftHome = rig.left.position.clone();
+    rig.add(rig.right, rig.left);
+    rig.gun = gun;
+    rig.visible = false;
+    this.holder.add(rig);
+    this.guns[id] = rig;
   }
 
   setAspect(aspect) {

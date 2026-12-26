@@ -425,7 +425,7 @@ function sniper() {
   return g;
 }
 
-const BUILDERS = { rifle, shotgun, sniper };
+export const BUILDERS = { rifle, shotgun, sniper };
 const prototypes = new Map();
 
 // Every call returns a separate model (moving parts are independent) that shares geometry and materials.
