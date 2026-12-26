@@ -156,7 +156,7 @@ export class Releases extends EventEmitter {
 
   reportBoot(client, msg) {
     const check = this.bootCheck;
-    if (!check || msg.deployId !== check.id) return;
+    if (!check || msg.deployId !== this.deployId) return;
     check.reports.set(client.clientId, { ok: !!msg.ok, error: String(msg.error || '').slice(0, 500) });
     if (!msg.ok) console.log(`[boot] ${client.name} reported error: ${msg.error}`);
     if (check.reports.size >= this.clients.players().length) check.finish();
