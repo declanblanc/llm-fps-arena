@@ -16,6 +16,7 @@ import { Graphics } from './graphics.js';
 import { assetProgress } from './assets.js';
 import { sfx } from './audio.js';
 import { setupCombat } from './combat.js';
+import { setupJumpPads } from './jumppads.js';
 
 const canvas = document.getElementById('game');
 // Antialiasing, resolution and tone mapping are handled by graphics.js, which draws into its own HDR targets.
@@ -57,6 +58,7 @@ const game = {
 window.game = game;
 
 setupCombat(game);
+setupJumpPads(game);
 
 const STREAKS = { 3: 'TRIPLE KILL', 5: 'RAMPAGE', 7: 'UNSTOPPABLE', 10: 'GODLIKE' };
 

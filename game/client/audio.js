@@ -109,6 +109,12 @@ export const sfx = {
   slide() {
     noise({ dur: 0.4, freq: 250, gain: 0.3, type: 'bandpass', q: 0.5 });
   },
+  // Jump pad: a pneumatic thump and a rising whoosh
+  launch(volume = 1) {
+    tone({ freq: 120, to: 45, dur: 0.18, gain: 0.5, type: 'sine', volume });
+    tone({ freq: 180, to: 820, dur: 0.4, gain: 0.2, type: 'triangle', volume });
+    noise({ dur: 0.5, freq: 1400, q: 0.8, gain: 0.45, type: 'bandpass', volume });
+  },
   death() {
     tone({ freq: 400, to: 80, dur: 0.6, gain: 0.3, type: 'sawtooth' });
   },

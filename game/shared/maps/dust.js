@@ -2,7 +2,7 @@
 //
 // North is -z: T plaza in the south, CT spawn in the north, B site north-west, A site (raised) north-east.
 // Tunnels in the west lead to B, mid runs through the double doors to CT, long runs up the east side to A,
-// and the catwalk ("short") goes from mid to A.
+// and the catwalk ("short") goes from mid to A. The roof between mid and long is reached by jump pads.
 
 const boxes = [];
 
@@ -149,6 +149,13 @@ export default {
     [-19, 0, -12], [-34, 1, -37], [-32, 0, -20], // B
     [-2, 0, 11], [-32, 0, 14], [-18, 0, 6.5], [31, 0, 14], // mid, tunnels, long
   ],
+  // They throw players onto the roof between mid and long
+  jumpPads: {
+    up: 21, // launch speed; peaks almost 9 m up, enough to clear the edge of the roof
+    target: [19, 6, 0], // landing spot: middle of the roof
+    half: 8, // steering comes back this close to the landing spot
+    spots: [[34, 0, 4], [18, 0, -18.5], [-2.5, 0, 5]],
+  },
   // Tints the sky and the light and haze that come from it. White leaves the photographed sky as it is.
   skyColor: 0xfff2e0,
 };

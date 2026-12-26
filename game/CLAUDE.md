@@ -13,6 +13,7 @@ shared/           Imported by BOTH server (Node) and client (browser). No DOM or
   constants.js    tick rates, player size, movement tuning, colors
   map.js          MAPS (all maps) and MAP (the one being played); documents the map format
   maps/           one file per map: boxes (axis-aligned: min/max/color/tex), spawns, skyColor (sky/haze tint), scenery...
+  jumppads.js     launch math for MAP.jumpPads
   weapons.js      WEAPONS table + LOADOUT (hitscan; pellets, spread, recoil, fire rate, ADS FOV)
   physics.js      stepPlayer(): acceleration, jump, crouch-slide, AABB collision, step-up
   raycast.js      rayBox / raycastBoxes
@@ -31,6 +32,7 @@ client/graphics.js render pipeline (HDR, ambient occlusion, light shafts, bloom,
 client/fullscreen.js helper for fullscreen shader passes
 client/assets.js  streams textures/models from client/assets/ with placeholders; never blocks startup
 client/assets/    CC0 photoscanned textures, sky, models and fonts (see CREDITS.md). Binary: don't read these.
+client/jumppads.js draws the map's jump pads and launches the local player
 client/combat.js  damage numbers, arcs pointing at attackers, kill rewards, match leader line
 client/hud.js     DOM HUD (health, ammo, killfeed, scoreboard, chat, death screen)
 client/audio.js   synthesized sound effects (WebAudio, no files)

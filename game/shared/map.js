@@ -1,10 +1,11 @@
 // The maps players can choose from, and MAP: the one being played.
 //
-// Each map in maps/ exports { id, name, about, scenery, wetness, size, boxes, spawns, skyColor }:
+// Each map in maps/ exports { id, name, about, scenery, wetness, size, boxes, spawns, skyColor, jumpPads? }:
 //   boxes     every solid, as an axis-aligned box: { min:[x,y,z], max:[x,y,z], color, tex }. y is up; the floor top is
 //             at y = 0. Used for rendering, collision, bullet occlusion and light baking.
 //   scenery   what surrounds the arena and is painted on its floor: a key of SCENERY in client/world.js
 //   wetness   0 is bone dry, 1 leaves puddles on the floor
+//   jumpPads  optional, see shared/jumppads.js
 //
 // tex picks how client/world.js dresses a box up (the solid shape stays exactly the box):
 //   floor      worn slabs, with puddles if wet       wall     concrete, with pillars and trim when it's long and tall
