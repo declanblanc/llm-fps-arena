@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { INTERP_DELAY_MS, RESPAWN_MS } from '../shared/constants.js';
 import { WEAPONS } from '../shared/weapons.js';
+import { MAP } from '../shared/map.js';
 import { buildWorld } from './world.js';
 import { Effects } from './effects.js';
 import { Avatars } from './avatars.js';
@@ -67,6 +68,7 @@ function onMessage(msg) {
   for (const hook of game.hooks.message) hook(msg);
   switch (msg.type) {
     case 'welcome':
+      if (msg.map && msg.map !== MAP.id) return location.reload(); // reconnected to a server that has switched maps
       game.localId = msg.id;
       player.id = msg.id;
       hud.setConnection(true);

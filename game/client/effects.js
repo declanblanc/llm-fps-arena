@@ -307,8 +307,8 @@ export class Effects {
 
   // A bullet hitting the map. surface is the box's `tex`, which decides between sparks, splinters and dust.
   impact(point, normal, color = 0xcccccc, surface = '') {
-    const wood = surface === 'crate';
-    const metal = !wood && !['floor', 'wall', 'step', 'barrier'].includes(surface);
+    const wood = surface === 'crate' || surface === 'door';
+    const metal = !wood && !['floor', 'wall', 'plaster', 'step', 'barrier'].includes(surface);
     this.burst(point, { color: wood ? 0x8a6239 : color, count: wood ? 5 : metal ? 0 : 4, speed: 3.2, size: wood ? 0.035 : 0.025, normal, life: 0.6 });
     this.spray(point, normal, { count: metal ? 11 : wood ? 1 : 4, speed: metal ? 7 : 4.5 });
     this.puff(point, normal, { count: metal ? 1 : 3, color: wood ? [0.55, 0.42, 0.3] : [0.72, 0.66, 0.57], alpha: metal ? 0.25 : 0.5 });

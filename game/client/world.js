@@ -1,4 +1,4 @@
-// Builds everything static: the dressed-up map, its baked lighting, the sky, and the port outside the walls.
+// Builds everything static: the dressed-up map, its baked lighting, the sky, and the scenery outside the walls.
 // Each MAP box is drawn as something recognizable by a builder (BUILDERS, keyed by the box's `tex`). Builders only add
 // detail: gameplay always uses the plain box, so nothing they add should stick out by more than ~10 cm.
 
@@ -18,7 +18,7 @@ const SURFACES = {
   wood: { tex: 'wood', scale: 1.3, albedo: [0.13, 0.09, 0.06], normal: 1.1, metalness: 0 },
   paint: { tex: 'paint', scale: 1.6, albedo: [0.3, 0.3, 0.3], normal: 1, metalness: 0.25 },
 };
-const BOX_SURFACE = { floor: 'floor', wall: 'concrete', step: 'concrete', barrier: 'concrete', container: 'corrugated', roof: 'corrugated', crate: 'wood' };
+const BOX_SURFACE = { floor: 'floor', plaster: 'concrete', door: 'wood', wall: 'concrete', step: 'concrete', barrier: 'concrete', container: 'corrugated', roof: 'corrugated', crate: 'wood' };
 
 export function mulberry32(a) {
   return () => {
@@ -203,6 +203,9 @@ function decal(out, id, name, face, x, y, z, w, h, turn = 0) {
 
 const STEEL = 0x555b61;
 const YELLOW = 0xf0b429;
+const TRIM = 0xffeccb;
+const PLINTH = 0xc79a6c;
+const SHUTTERS = [0x7fb0a8, 0x7a9fc0, 0xd8b080, 0x9aa878];
 
 function frame(out, id, material, [x0, y0, z0], [x1, y1, z1], t, color, bevel, opts) {
   for (const x of [x0, x1 - t]) for (const z of [z0, z1 - t]) out.add(material, box3(x, y0, z, x + t, y1, z + t, bevel), id, color, { turn: true, ...opts });
@@ -217,6 +220,78 @@ const inset = (min, max, d) => [min[0] + d, min[1], min[2] + d, max[0] - d, max[
 const BUILDERS = {
   floor(out, b, id) {
     out.add('floor', box3(...b.min, ...b.max), id, b.color);
+  },
+
+  // Sandstone: anything from a step to a house. Houses get a plinth, a cornice and shuttered windows.
+  plaster(out, b, id, rand) {
+    const [x0, y0, z0] = b.min;
+    const [x1, y1, z1] = b.max;
+    const h = y1 - y0;
+    out.add('concrete', box3(x0, y0, z0, x1, y1, z1, 0.03), id, b.color);
+    const e = 0.07;
+    if (h >= 1.4) out.add('concrete', box3(x0 - e, y1 - 0.2, z0 - e, x1 + e, y1 + 0.02, z1 + e, 0.03), id, TRIM);
+    const house = y0 < 0.1 && h >= 5;
+    if (house) out.add('concrete', box3(x0 - 0.05, y0, z0 - 0.05, x1 + 0.05, y0 + 0.65, z1 + 0.05, 0.03), id, PLINTH);
+    // Rooms above a passage: a lamp under the ceiling
+    if (y0 > 2 && x1 - x0 > 5 && z1 - z0 > 4) out.lamps.push({ alongX: true, a: (x0 + x1) / 2, y: y0 - 0.03, at: (z0 + z1) / 2 });
+
+    const signs = b.signs || [];
+    for (const face of [0, 1, 4, 5]) {
+      const axis = face < 2 ? 0 : 2;
+      const across = 2 - axis;
+      const sign = face & 1 ? -1 : 1;
+      const at = sign > 0 ? b.max[axis] : b.min[axis];
+      if (at * sign > MAP.size / 2 + 0.5) continue; // outside of the town wall
+      for (const s of signs) {
+        if (s.face !== face) continue;
+        const p = at + sign * 0.014;
+        decal(out, id, s.name, face, axis ? s.at : p, s.y, axis ? p : s.at, s.size, s.size, s.turn);
+      }
+      if (!house) continue;
+      const len = b.max[across] - b.min[across];
+      const n = Math.floor(len / 5);
+      const part = (mat, c0, c1, ya, yb, depth, color, opts) => {
+        const d0 = Math.min(at - sign * 0.02, at + sign * depth);
+        const d1 = Math.max(at - sign * 0.02, at + sign * depth);
+        out.add(mat, axis ? box3(c0, ya, d0, c1, yb, d1, 0.012) : box3(d0, ya, c0, d1, yb, c1, 0.012), id, color, opts);
+      };
+      for (let i = 0; i < n; i++) {
+        const c = b.min[across] + ((i + 0.5) * len) / n;
+        const skip = rand() < 0.25;
+        const paint = SHUTTERS[Math.floor(rand() * SHUTTERS.length)];
+        const offset = rand();
+        if (skip || signs.some((s) => s.face === face && Math.abs(s.at - c) < s.size / 2 + 1.2)) continue;
+        const y = y0 + 3.1;
+        part('paint', c - 0.5, c + 0.5, y, y + 1.4, 0.015, 0x15130f);
+        part('concrete', c - 0.65, c + 0.65, y + 1.4, y + 1.56, 0.07, TRIM);
+        part('concrete', c - 0.65, c + 0.65, y - 0.12, y, 0.1, TRIM);
+        part('wood', c - 0.03, c + 0.03, y, y + 1.4, 0.03, paint, { offset });
+        for (const s of [-1, 1]) {
+          const m = c + s * 0.76;
+          part('wood', m - 0.24, m + 0.24, y - 0.02, y + 1.4, 0.045, paint, { offset, turn: true });
+          for (const f of [0.2, 1.1]) part('wood', m - 0.24, m + 0.24, y + f, y + f + 0.1, 0.065, paint, { offset });
+        }
+      }
+    }
+  },
+
+  // Thin door leaf: boards with iron straps on both sides
+  door(out, b, id, rand) {
+    const thin = b.max[0] - b.min[0] < b.max[2] - b.min[2] ? 0 : 2;
+    const wide = 2 - thin;
+    out.add('wood', box3(...b.min, ...b.max, 0.01), id, b.color, { offset: rand(), turn: true });
+    for (const f of [0.12, 0.5, 0.88]) {
+      const min = [...b.min];
+      const max = [...b.max];
+      const y = b.min[1] + (b.max[1] - b.min[1]) * f;
+      min[1] = y - 0.06;
+      max[1] = y + 0.06;
+      min[thin] -= 0.012;
+      max[thin] += 0.012;
+      min[wide] += 0.04;
+      max[wide] -= 0.04;
+      out.add('paint', box3(...min, ...max, 0.005), id, 0x3a3634);
+    }
   },
 
   wall(out, b, id, rand) {
@@ -417,82 +492,147 @@ const BUILDERS = {
   },
 };
 
-// Painted lanes and markings on the ground. Purely cosmetic.
-function floorMarkings(out) {
-  const id = MAP.boxes.findIndex((b) => b.tex === 'floor');
-  if (id < 0) return;
-  const y = MAP.boxes[id].max[1] + 0.004;
-  const line = (x, z, len, turn = 0) => decal(out, id, 'line', 2, x, y, z, len, 0.16, turn);
-  for (const s of [-1, 1]) {
-    line(0, s * 14, 36);
-    line(s * 18, 0, 28, Math.PI / 2);
-    line(s * 28.4, 6, 24, Math.PI / 2);
-    decal(out, id, 'arrow', 2, s * 23, y, s * 9, 1.8, 3.2, s > 0 ? 0 : Math.PI);
-    decal(out, id, 'keep', 2, s * -3.5, y, s * 16, 7, 0.9, s > 0 ? 0 : Math.PI);
-    decal(out, id, 'hazard', 2, s * -3.5, y, s * 10.45, 3, 0.75, 0);
-  }
-}
+// What surrounds each map (picked by MAP.scenery). Both parts are purely cosmetic:
+//   markings   lines and signs painted on the ground. id is the floor's box, y is just above it.
+//   outside    scenery beyond the walls. Never reachable; it just gives the arena a place in the world.
+const SCENERY = {
+  port: {
+    markings(out, id, y) {
+      const line = (x, z, len, turn = 0) => decal(out, id, 'line', 2, x, y, z, len, 0.16, turn);
+      for (const s of [-1, 1]) {
+        line(0, s * 14, 36);
+        line(s * 18, 0, 28, Math.PI / 2);
+        line(s * 28.4, 6, 24, Math.PI / 2);
+        decal(out, id, 'arrow', 2, s * 23, y, s * 9, 1.8, 3.2, s > 0 ? 0 : Math.PI);
+        decal(out, id, 'keep', 2, s * -3.5, y, s * 16, 7, 0.9, s > 0 ? 0 : Math.PI);
+        decal(out, id, 'hazard', 2, s * -3.5, y, s * 10.45, 3, 0.75, 0);
+      }
+    },
+    outside(add, rand, half) {
+      const colors = [0x4f8fc4, 0xb5533a, 0x6f8f5e, 0xc9a24a, 0x9aa3a8, 0x8d4a63];
+      for (let side = 0; side < 4; side++) {
+        const turn = (side * Math.PI) / 2;
+        const place = (m, g, c, o) => add(m, g.rotateY(turn), c, o);
+        // Container stacks peeking over the wall
+        for (let i = -4; i <= 4; i++) {
+          if (rand() < 0.35) continue;
+          const levels = 4 + Math.floor(rand() * 3);
+          for (let l = 3; l < levels; l++) {
+            const x = i * 12.4 + (rand() - 0.5) * 0.5;
+            const c = colors[Math.floor(rand() * colors.length)];
+            place('corrugated', box3(x - 6, l * 2.6, half + 12, x + 6, l * 2.6 + 2.56, half + 14.5), c, { offset: rand() });
+            for (const ex of [x - 6, x + 5.86]) place('paint', box3(ex, l * 2.6, half + 11.96, ex + 0.14, l * 2.6 + 2.58, half + 12.1), c);
+          }
+        }
+        // Floodlight masts
+        for (const x of [-26, 26]) {
+          place('paint', new THREE.CylinderGeometry(0.16, 0.3, 21, 10).translate(x, 10.5, half + 6), STEEL);
+          place('paint', box3(x - 1.8, 20.4, half + 5.7, x + 1.8, 21.6, half + 6.1), 0x3a4046);
+        }
+        // Warehouse with a sawtooth roof
+        if (side % 2 === 0) {
+          place('corrugated', box3(-52, 0, half + 34, 20, 17, half + 60), 0x87939a);
+          for (let i = 0; i < 6; i++) place('corrugated', new THREE.CylinderGeometry(5.2, 5.2, 26, 3).rotateX(Math.PI / 2).translate(-46 + i * 12, 18.2, half + 47), 0x6d777d);
+        }
+      }
+      // Ship-to-shore cranes
+      const crane = (cx, cz, turn, reach) => {
+        const place = (g, c = 0xa34420) => add('paint', g.rotateY(turn).translate(cx, 0, cz), c);
+        for (const x of [-9, 9]) {
+          for (const z of [-7, 7]) {
+            place(box3(x - 0.7, 0, z - 0.7, x + 0.7, 38, z + 0.7));
+          }
+          place(box3(x - 0.5, 14, -7, x + 0.5, 15.4, 7));
+          place(box3(x - 0.5, 36.5, -7, x + 0.5, 38, 7));
+          const brace = new THREE.BoxGeometry(0.6, 26, 0.6).rotateX(0.56).translate(x, 26, 0);
+          place(brace);
+        }
+        for (const x of [-2.4, 2.4]) place(box3(x - 0.45, 38, -20, x + 0.45, 40, reach));
+        for (let z = -18; z < reach; z += 4) place(box3(-2.4, 39, z, 2.4, 39.4, z + 0.4));
+        place(box3(-9, 37, -7.6, 9, 38.4, -6.4));
+        place(box3(-9, 37, 6.4, 9, 38.4, 7.6));
+        for (const x of [-2.2, 2.2]) {
+          place(new THREE.BoxGeometry(0.7, 18, 0.7).translate(x, 48, 0));
+          const l = Math.hypot(reach - 4, 16);
+          place(new THREE.BoxGeometry(0.16, 0.16, l).rotateX(Math.atan2(16, reach - 4)).translate(x, 48, (reach - 4) / 2), 0x55595c);
+          place(new THREE.BoxGeometry(0.16, 0.16, 25).rotateX(-0.75).translate(x, 48, -9), 0x55595c);
+        }
+        place(box3(-3, 35, 14, 3, 37.8, 18), 0xd8d5cc);
+        place(box3(-5, 40, -16, 5, 44, -8), 0xd8d5cc);
+      };
+      crane(-34, -92, 0.5, 42);
+      crane(28, -104, 0.2, 46);
+      crane(96, -30, -1.2, 44);
+      crane(-98, 22, 1.9, 40);
+    },
+  },
 
-// Scenery outside the walls. Never reachable; it just gives the arena a place in the world.
-function buildSurroundings(out) {
-  const rand = mulberry32(99);
-  const half = MAP.size / 2;
-  const colors = [0x4f8fc4, 0xb5533a, 0x6f8f5e, 0xc9a24a, 0x9aa3a8, 0x8d4a63];
-  const add = (m, g, c, o) => out.add(m, g, -1, c, o);
-  for (let side = 0; side < 4; side++) {
-    const turn = (side * Math.PI) / 2;
-    const place = (m, g, c, o) => add(m, g.rotateY(turn), c, o);
-    // Container stacks peeking over the wall
-    for (let i = -4; i <= 4; i++) {
-      if (rand() < 0.35) continue;
-      const levels = 4 + Math.floor(rand() * 3);
-      for (let l = 3; l < levels; l++) {
-        const x = i * 12.4 + (rand() - 0.5) * 0.5;
-        const c = colors[Math.floor(rand() * colors.length)];
-        place('corrugated', box3(x - 6, l * 2.6, half + 12, x + 6, l * 2.6 + 2.56, half + 14.5), c, { offset: rand() });
-        for (const ex of [x - 6, x + 5.86]) place('paint', box3(ex, l * 2.6, half + 11.96, ex + 0.14, l * 2.6 + 2.58, half + 12.1), c);
+  town: {
+    markings(out, id, y) {
+      decal(out, id, 'B', 2, -23, y, -21, 4, 4);
+      decal(out, id, 'A', 2, 35, y, -14, 3.5, 3.5);
+      decal(out, id, 'arrow', 2, -29, y, 21, 1.6, 2.6);
+      decal(out, id, 'arrow', 2, 34, y, 24, 1.6, 2.6);
+    },
+    outside(add, rand, half) {
+      const colors = [0xffd9a3, 0xffe6c0, 0xf0b98a, 0xeacb9c, 0xf6d7b4];
+      for (let side = 0; side < 4; side++) {
+        const turn = (side * Math.PI) / 2;
+        const place = (m, g, c, o) => add(m, g.rotateY(turn), c, o);
+        // Two rows of flat-roofed houses looking over the wall
+        for (const [near, low, width] of [[7, 10.5, 11], [24, 14, 15]]) {
+          for (let x = -half - 8; x < half + 8; x += width + 0.5 + rand() * 3) {
+            const h = low + rand() * 5;
+            const z = half + near + rand() * 3;
+            const w = width * (0.8 + rand() * 0.2);
+            place('concrete', box3(x, 0, z, x + w, h, z + 11), colors[Math.floor(rand() * colors.length)], { offset: rand() });
+            place('concrete', box3(x - 0.15, h - 0.35, z - 0.15, x + w + 0.15, h + 0.05, z + 11.15), TRIM);
+            for (let wx = x + 1.6; wx < x + w - 1.4; wx += 2.8) {
+              if (rand() < 0.3) continue;
+              place('paint', box3(wx - 0.45, h - 2.6, z - 0.03, wx + 0.45, h - 1.2, z + 0.1), 0x15130f);
+              place('concrete', box3(wx - 0.6, h - 2.75, z - 0.14, wx + 0.6, h - 2.6, z + 0.1), TRIM);
+            }
+            if (rand() < 0.4) place('concrete', box3(x + 1, h, z + 3, x + 4.5, h + 2.4, z + 7), colors[Math.floor(rand() * colors.length)]);
+          }
+        }
+        // Palm trees
+        for (let i = 0; i < 4; i++) {
+          const x = -30 + i * 19 + rand() * 6;
+          const z = half + 3.6;
+          const h = 11.5 + rand() * 3;
+          place('wood', new THREE.CylinderGeometry(0.17, 0.28, h, 9).translate(x, h / 2, z), 0xb89a78);
+          for (let k = 0; k < 9; k++) {
+            const a = (k / 9) * Math.PI * 2 + rand() * 0.4;
+            // Each leaf is two flat pieces: rising from the crown, then hanging down
+            place('paint', new THREE.BoxGeometry(1.7, 0.04, 0.5).translate(0.85, 0, 0).rotateZ(0.3).rotateY(a).translate(x, h, z), 0x5d7038);
+            place('paint', new THREE.BoxGeometry(1.8, 0.04, 0.36).translate(0.9, 0, 0).rotateZ(-0.7).translate(1.6, 0.5, 0).rotateY(a).translate(x, h, z), 0x54662f);
+          }
+        }
       }
-    }
-    // Floodlight masts
-    for (const x of [-26, 26]) {
-      place('paint', new THREE.CylinderGeometry(0.16, 0.3, 21, 10).translate(x, 10.5, half + 6), STEEL);
-      place('paint', box3(x - 1.8, 20.4, half + 5.7, x + 1.8, 21.6, half + 6.1), 0x3a4046);
-    }
-    // Warehouse with a sawtooth roof
-    if (side % 2 === 0) {
-      place('corrugated', box3(-52, 0, half + 34, 20, 17, half + 60), 0x87939a);
-      for (let i = 0; i < 6; i++) place('corrugated', new THREE.CylinderGeometry(5.2, 5.2, 26, 3).rotateX(Math.PI / 2).translate(-46 + i * 12, 18.2, half + 47), 0x6d777d);
-    }
-  }
-  // Ship-to-shore cranes
-  const crane = (cx, cz, turn, reach) => {
-    const place = (g, c = 0xa34420) => add('paint', g.rotateY(turn).translate(cx, 0, cz), c);
-    for (const x of [-9, 9]) {
-      for (const z of [-7, 7]) {
-        place(box3(x - 0.7, 0, z - 0.7, x + 0.7, 38, z + 0.7));
-      }
-      place(box3(x - 0.5, 14, -7, x + 0.5, 15.4, 7));
-      place(box3(x - 0.5, 36.5, -7, x + 0.5, 38, 7));
-      const brace = new THREE.BoxGeometry(0.6, 26, 0.6).rotateX(0.56).translate(x, 26, 0);
-      place(brace);
-    }
-    for (const x of [-2.4, 2.4]) place(box3(x - 0.45, 38, -20, x + 0.45, 40, reach));
-    for (let z = -18; z < reach; z += 4) place(box3(-2.4, 39, z, 2.4, 39.4, z + 0.4));
-    place(box3(-9, 37, -7.6, 9, 38.4, -6.4));
-    place(box3(-9, 37, 6.4, 9, 38.4, 7.6));
-    for (const x of [-2.2, 2.2]) {
-      place(new THREE.BoxGeometry(0.7, 18, 0.7).translate(x, 48, 0));
-      const l = Math.hypot(reach - 4, 16);
-      place(new THREE.BoxGeometry(0.16, 0.16, l).rotateX(Math.atan2(16, reach - 4)).translate(x, 48, (reach - 4) / 2), 0x55595c);
-      place(new THREE.BoxGeometry(0.16, 0.16, 25).rotateX(-0.75).translate(x, 48, -9), 0x55595c);
-    }
-    place(box3(-3, 35, 14, 3, 37.8, 18), 0xd8d5cc);
-    place(box3(-5, 40, -16, 5, 44, -8), 0xd8d5cc);
-  };
-  crane(-34, -92, 0.5, 42);
-  crane(28, -104, 0.2, 46);
-  crane(96, -30, -1.2, 44);
-  crane(-98, 22, 1.9, 40);
+      // Minarets and a dome on the skyline
+      const minaret = (x, z, h) => {
+        const at = (g, c, m = 'concrete') => add(m, g.translate(x, 0, z), c);
+        at(box3(-2.6, 0, -2.6, 2.6, h * 0.5, 2.6), 0xffe6c0);
+        at(new THREE.CylinderGeometry(1.7, 2, h * 0.5, 12).translate(0, h * 0.75, 0), 0xffe6c0);
+        at(new THREE.CylinderGeometry(2.7, 2.1, 0.8, 12).translate(0, h * 0.86, 0), TRIM);
+        at(new THREE.CylinderGeometry(2.2, 2.2, 0.4, 12).translate(0, h, 0), TRIM);
+        at(new THREE.SphereGeometry(1.8, 16, 10).scale(1, 1.3, 1).translate(0, h + 0.8, 0), 0x5f9a94, 'paint');
+      };
+      minaret(-34, -84, 36);
+      minaret(-8, -86, 36);
+      minaret(86, 26, 30);
+      minaret(-88, 18, 32);
+      add('concrete', box3(-30, 0, -100, -12, 19, -84), 0xffd9a3);
+      add('paint', new THREE.SphereGeometry(8, 28, 16).translate(-21, 19.5, -92), 0x5f9a94);
+    },
+  },
+};
+
+function buildScenery(out) {
+  const scenery = SCENERY[MAP.scenery] || SCENERY.port;
+  const floor = MAP.boxes.findIndex((b) => b.tex === 'floor');
+  if (floor >= 0) scenery.markings(out, floor, MAP.boxes[floor].max[1] + 0.004);
+  scenery.outside((m, g, c, o) => out.add(m, g, -1, c, o), mulberry32(99), MAP.size / 2);
 }
 
 // --- Materials ---------------------------------------------------------------------------------------------------
@@ -638,10 +778,9 @@ export function buildWorld(scene) {
   out.lamps = [];
   const atlas = decalAtlas();
   MAP.boxes.forEach((b, id) => (BUILDERS[b.tex] || BUILDERS.block)(out, b, id, mulberry32(id * 7919 + 13)));
-  floorMarkings(out);
-  buildSurroundings(out);
+  buildScenery(out);
 
-  const wetness = { amount: { value: 1 }, traced: { value: 1 } };
+  const wetness = { amount: { value: MAP.wetness ?? 1 }, traced: { value: 1 } };
   const group = new THREE.Group();
   const meshes = [];
   const materials = {};

@@ -11,7 +11,8 @@ server/index.js   HTTP (serves /play, /client/*, /shared/*), WebSocket at /ws, I
 server/game.js    GameRoom: players, health, damage, kills, respawns, 30 Hz snapshots
 shared/           Imported by BOTH server (Node) and client (browser). No DOM or Node APIs here.
   constants.js    tick rates, player size, movement tuning, colors
-  map.js          MAP.boxes (axis-aligned boxes: min/max/color/tex), MAP.spawns, MAP.skyColor (sky/haze tint)
+  map.js          MAPS (all maps) and MAP (the one being played); documents the map format
+  maps/           one file per map: boxes (axis-aligned: min/max/color/tex), spawns, skyColor (sky/haze tint), scenery...
   weapons.js      WEAPONS table + LOADOUT (hitscan; pellets, spread, recoil, fire rate, ADS FOV)
   physics.js      stepPlayer(): acceleration, jump, crouch-slide, AABB collision, step-up
   raycast.js      rayBox / raycastBoxes
@@ -58,13 +59,19 @@ fairly (damage, pickups, scoring) should go through server logic in `server/game
 - `game.hooks.update.push((dt, now) => …)` runs every frame; `game.hooks.message.push((msg) => …)` sees every server message.
 - New weapons: add to `WEAPONS` and `LOADOUT` in shared/weapons.js; give them a model in client/gunmodels.js `BUILDERS`
   (unknown ids fall back to the rifle) and a sound in client/audio.js. Keys 1-9 are read from each weapon's `key`.
-- New map geometry: push boxes in shared/map.js (collision, rendering and bullets and baked lighting all use MAP.boxes automatically). Pick a `tex` from the list at the top of map.js.
+- New map geometry: push boxes in a shared/maps/ file (collision, rendering and bullets and baked lighting all use MAP.boxes automatically). Pick a `tex` from the list at the top of map.js.
+- There are several maps and players switch between them, so features must work on all of them. Anything placed at fixed
+  coordinates (pickups, portals, props) belongs in each map's file, read through `MAP`, with a fallback for maps
+  that don't define it. A request to change "the map" without naming one means the default map unless it says otherwise;
+  a request for a new or different map means a new file in shared/maps/ listed in `MAPS`: never overwrite an existing one.
 - Light sources that look bright (glow): use a MeshBasicMaterial with color values above 1, e.g. `new THREE.Color(6, 2, 1)`.
 - Movement tuning: shared/constants.js `MOVE`.
 
 ## Supervisor contract (do not break — the round system depends on it)
 
-- `server/index.js` must listen on `127.0.0.1:${process.env.GAME_PORT}` and then call `process.send({type:'ready'})`.
+- `server/index.js` must listen on `127.0.0.1:${process.env.GAME_PORT}` and then call
+  `process.send({type:'ready', map, maps:[{id, name, about}]})`. The supervisor's map selector is built from that. It switches
+  maps by restarting the server with `GAME_MAP` set to the chosen id.
 - The server must serve the game page at `/play`, client files under `/client/` and `/shared/`, and the WebSocket at `/ws`.
 - The server receives IPC `{type:'phase', phase, round}` (phase is one of `lobby`, `prompting`, `playing`, `intermission`).
   Scores reset when `playing` starts. When the phase changes away from `playing`, it must send
@@ -91,7 +98,8 @@ sounds, and effects help players notice what changed.
 
 ## Look and feel
 
-The style is realistic: a freight yard in low sun. Keep new things consistent with it.
+The style is realistic, in low sun: a freight yard (Sandbox Arena) and a sandstone desert town (Dust Town). Keep new
+things consistent with both.
 
 - Use `MeshStandardMaterial` with muted colors and sensible roughness/metalness. The sky lights it automatically.
   Set `castShadow`/`receiveShadow` on new meshes.

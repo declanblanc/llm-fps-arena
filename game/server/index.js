@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { GameRoom } from './game.js';
+import { MAP, MAPS } from '../shared/map.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.GAME_PORT || 4100);
@@ -35,7 +36,8 @@ const server = http.createServer((req, res) => {
     res.end('ok');
     return;
   }
-  if (p === '/play' || p === '/play/') p = '/client/index.html';
+  const isPage = p === '/play' || p === '/play/';
+  if (isPage) p = '/client/index.html';
   if (!p.startsWith('/client/') && !p.startsWith('/shared/')) {
     res.writeHead(404);
     res.end('not found');
@@ -68,7 +70,8 @@ const server = http.createServer((req, res) => {
     fs.readFile(file, (readErr, data) => {
       if (readErr) return notFound();
       res.writeHead(200, headers);
-      res.end(data);
+      // The page has to load the same map as the server, see shared/map.js
+      res.end(isPage ? String(data).replace('<head>', `<head><script>ARENA_MAP = ${JSON.stringify(MAP.id)}</script>`) : data);
     });
   });
 });
@@ -82,5 +85,5 @@ process.on('disconnect', () => process.exit(0));
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`[game] listening on 127.0.0.1:${PORT}`);
-  process.send?.({ type: 'ready' });
+  process.send?.({ type: 'ready', map: MAP.id, maps: MAPS.map(({ id, name, about }) => ({ id, name, about })) });
 });

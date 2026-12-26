@@ -75,6 +75,7 @@ export class GameRoom {
           color: p.color,
           phase: this.phase,
           round: this.round,
+          map: MAP.id,
           serverTime: Date.now(),
         });
         this.respawn(p);

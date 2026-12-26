@@ -226,15 +226,18 @@ export class AiJob extends EventEmitter {
       const time = at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).toLowerCase().replace(' ', '');
       throw new Error(`Claude reported an error: You've hit your session limit · resets ${time} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`);
     }
-    for (const step of ['Reading CLAUDE.md', 'Reading shared/map.js', 'Editing shared/map.js']) {
+    for (const step of ['Reading CLAUDE.md', 'Reading shared/maps', 'Editing shared/maps']) {
       this.check();
       this.addLog('tool', step);
       await sleep(2000);
     }
-    const mapFile = path.join(staging, 'shared', 'map.js');
+    const mapDir = path.join(staging, 'shared', 'maps');
+    const mapFiles = (await fs.readdir(mapDir).catch(() => [])).map((f) => path.join(mapDir, f));
     const color = `0x${Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0')}`;
-    const src = await fs.readFile(mapFile, 'utf8');
-    await fs.writeFile(mapFile, src.replace(/skyColor: 0x[0-9a-f]+/i, `skyColor: ${color}`));
+    for (const file of [path.join(staging, 'shared', 'map.js'), ...mapFiles]) {
+      const src = await fs.readFile(file, 'utf8');
+      await fs.writeFile(file, src.replace(/skyColor: 0x[0-9a-f]+/i, `skyColor: ${color}`));
+    }
     if (this.prompt.includes('MOCK_SERVER_BREAK')) {
       await fs.appendFile(path.join(staging, 'server', 'game.js'), '\nexport const broken = ;\n');
     }
