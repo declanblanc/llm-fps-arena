@@ -25,7 +25,8 @@ To use OpenAI's Codex CLI instead, see [Using Codex](#using-codex-untested).
 npm install
 npm start            # http://localhost:3000
 npm run mock         # same, but with a fake AI (no AI usage) and short timers, for testing
-npm run reset        # throw away all AI changes and start over from the seed game
+npm run reset        # archive the current game and start over from the seed game
+npm run restore      # list archived games; add "-- <name>" to bring one back
 ```
 
 Open the URL, enter a name, and click **Start round** in the lobby.
@@ -46,6 +47,19 @@ Open the URL, enter a name, and click **Start round** in the lobby.
 
 **AI usage** (top right) shows how much of the host's Claude plan is used up, for the current session and the week, and
 when it resets. Once a bar is full, requests are queued until then. It's hidden with Codex or API-key billing.
+
+## Starting over
+
+`npm run reset` archives the current game and clears it, so the next start begins from the seed game in `game/`.
+Archives are full copies in `runtime/archives/<date>-round-<n>/`: the code with its git history, patch notes, leaderboard,
+queued requests and logs. The new game starts without any of those.
+
+`npm run restore` lists the archives and `npm run restore -- <name>` brings one back. It archives the current game first,
+so nothing is lost either way. Stop the arena before a reset or a restore; both refuse to run while it's up.
+
+Archives are on the same disk as the game, so copy them elsewhere if you want a real backup.
+
+## Patch history
 
 Every shipped feature is a git commit in `runtime/live` (`git -C runtime/live log`), and every vote-out is a revert
 commit on top. Patch notes are in-game (top right).
@@ -75,7 +89,8 @@ the frame rate stays under 50; F8 cycles Low / Medium / High / Ultra. It needs W
 Textures, models and fonts live in `game/client/assets` (about 7 MB, cached by the browser between rounds). They are
 free to use: see [CREDITS.md](game/client/assets/CREDITS.md).
 
-Changes to `game/` only reach a running arena after `npm run reset`, which discards the features players have added.
+Changes to `game/` only reach a running arena after `npm run reset`, which archives the current game and starts a new one without the
+features players have added.
 
 ## Playing with friends
 
@@ -115,7 +130,8 @@ supervisor/   stable process the AI never edits: round loop, proxy, AI jobs, che
   providers/  one module per agent CLI (claude.js, codex.js): how to spawn it, sandbox it, and read its event stream
 game/         the seed game (three.js client + Node server) and CLAUDE.md, the AI's guide to the codebase
               (copied to AGENTS.md in staging when Codex is the provider)
-runtime/      created at startup: live/ (git repo that serves the game), staging/ (AI workspace), state.json, logs/
+runtime/      created at startup: live/ (git repo that serves the game), staging/ (AI workspace), state.json, logs/,
+              archives/ (old games)
 ```
 
 The supervisor serves the page shell and overlay at `/`, loads the game in an iframe from `/play`, and proxies all game traffic to the game server child process.

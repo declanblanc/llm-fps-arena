@@ -3,7 +3,6 @@
 // Proxies all game traffic to the game server child process.
 
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -16,6 +15,7 @@ import { ensureLive, liveHead, promote, rollbackTo, revertCommit, liveHas, valid
 import { GameProcess } from './gameProcess.js';
 import { AiJob, classifyFailure } from './ai.js';
 import { UsageMonitor } from './usage.js';
+import { assertPortFree } from './ports.js';
 
 const { paths } = config;
 const MAX_QUEUE = 5; // banked requests waiting for the AI
@@ -24,11 +24,14 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 
 // ---------- persistent state ----------
 
+// seed: the version of game/ this game started from, see seedGame()
+const freshState = (seed = null) => ({ round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], map: '', seed });
+
 function loadState() {
   try {
-    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], map: '', ...JSON.parse(fs.readFileSync(paths.state, 'utf8')) };
+    return { ...freshState(), ...JSON.parse(fs.readFileSync(paths.state, 'utf8')) };
   } catch {
-    return { round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], map: '' };
+    return freshState();
   }
 }
 let state;
@@ -837,21 +840,16 @@ metaWss.on('connection', (ws) => {
 
 // ---------- boot ----------
 
-// Fails if something (usually another copy of the arena) already holds the port.
-function assertPortFree(port, host) {
-  return new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.once('error', (err) => reject(err.code === 'EADDRINUSE' ? new Error(`Port ${port} is already in use. Is the arena already running?`) : err));
-    probe.listen(port, host, () => probe.close(resolve));
-  });
-}
-
 async function main() {
   // Check before touching live code: a taken port must never look like broken code and trigger a rollback.
   await assertPortFree(config.port, '0.0.0.0');
   await assertPortFree(config.gamePort, '127.0.0.1');
-  await ensureLive();
+  const { created, seed } = await ensureLive();
   state = loadState();
+  if (created) {
+    state.seed = seed;
+    saveState();
+  }
   delete state.aiPausedUntil; // older versions stored it; usage.js works it out from actual usage now
   game.wantedMap = state.map;
 

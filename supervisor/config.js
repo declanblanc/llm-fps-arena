@@ -25,6 +25,9 @@ export const config = {
     runtime: RUNTIME,
     live: path.join(RUNTIME, 'live'),
     staging: path.join(RUNTIME, 'staging'),
+    next: path.join(RUNTIME, 'next'), // a game about to replace live
+    previous: path.join(RUNTIME, 'previous'), // the one it replaces, until the new one works
+    archives: path.join(RUNTIME, 'archives'),
     state: path.join(RUNTIME, 'state.json'),
     logs: path.join(RUNTIME, 'logs'),
     three: path.join(ROOT, 'node_modules', 'three'),

@@ -24,15 +24,28 @@ async function exists(p) {
   return fs.access(p).then(() => true, () => false);
 }
 
+// Makes `dir` a new game from the seed in game/. Returns which version of the seed that was, null if it isn't in git.
+export async function seedGame(dir) {
+  await fs.rm(dir, { recursive: true, force: true });
+  await fs.cp(seed, dir, { recursive: true });
+  await git(dir, 'init', '-q', '-b', 'main');
+  await git(dir, 'add', '-A');
+  await git(dir, 'commit', '-q', '-m', 'Seed game');
+  try {
+    const commit = await git(seed, 'rev-parse', 'HEAD');
+    const changes = await git(seed, '--no-optional-locks', 'status', '--porcelain', '--', '.');
+    return { commit, uncommittedChanges: !!changes };
+  } catch {
+    return null;
+  }
+}
+
+// Makes the live game if there isn't one yet.
 export async function ensureLive() {
   await fs.mkdir(runtime, { recursive: true });
   await fs.mkdir(config.paths.logs, { recursive: true });
-  if (await exists(path.join(live, '.git'))) return;
-  await fs.rm(live, { recursive: true, force: true });
-  await fs.cp(seed, live, { recursive: true });
-  await git(live, 'init', '-q', '-b', 'main');
-  await git(live, 'add', '-A');
-  await git(live, 'commit', '-q', '-m', 'Seed game');
+  if (await exists(path.join(live, '.git'))) return { created: false };
+  return { created: true, seed: await seedGame(live) };
 }
 
 export async function liveHead() {

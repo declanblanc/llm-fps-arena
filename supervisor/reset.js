@@ -1,7 +1,18 @@
-// Wipes runtime/ (live game history, staging, state, logs) so the next start begins from the seed game.
+// npm run reset: archives the current game, then clears it so the next start begins from the seed game.
+// The arena has to be stopped. Players can do the same from inside the game with a reset vote.
 
-import fs from 'node:fs/promises';
 import { config } from './config.js';
+import { archiveStopped, clearGame } from './archive.js';
+import { assertPortFree } from './ports.js';
 
-await fs.rm(config.paths.runtime, { recursive: true, force: true });
-console.log(`Removed ${config.paths.runtime}. Next "npm start" begins from the seed game in game/.`);
+try {
+  await assertPortFree(config.port, '0.0.0.0');
+  const name = await archiveStopped();
+  await clearGame();
+  console.log(name ? `Archived the current game as ${name}.` : 'There was no game to archive.');
+  console.log('The next start begins from the seed game in game/.');
+  if (name) console.log(`To bring the old one back: npm run restore -- ${name}`);
+} catch (err) {
+  console.error(`Nothing was reset: ${err.message}`);
+  process.exit(1);
+}
