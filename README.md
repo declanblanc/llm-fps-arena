@@ -81,6 +81,7 @@ Environment variables:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PORT` | 3000 | Public port |
+| `ARENA_PASSWORD` | none | Shared password players must enter before they can see or join the game |
 | `PROMPT_SECONDS` | 60 | Time the chosen player has to write a request |
 | `ROUND_SECONDS` | 240 | Round length cap. The round ends early as soon as the AI finishes; overtime continues past the cap until it does |
 | `INTERMISSION_SECONDS` | 12 | Results screen between rounds |

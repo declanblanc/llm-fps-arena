@@ -11,6 +11,7 @@ import path from 'node:path';
 import httpProxy from 'http-proxy';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
+import { authEnabled, handleLogin, isAuthed } from './auth.js';
 import { ensureLive, liveHead, promote, rollbackTo, revertCommit, liveHas, validate, git } from './deploy.js';
 import { GameProcess } from './gameProcess.js';
 import { AiJob, classifyFailure } from './ai.js';
@@ -641,6 +642,8 @@ function servePlay(req, res) {
 }
 
 const server = http.createServer((req, res) => {
+  if (!isAuthed(req)) return handleLogin(req, res);
+  if (req.url === '/__login') return res.writeHead(303, { Location: '/' }).end(); // already signed in
   const url = new URL(req.url, 'http://localhost');
   const p = decodeURIComponent(url.pathname);
   if (p === '/' || p === '/index.html') return serveFile(res, paths.public, 'index.html');
@@ -652,6 +655,7 @@ const server = http.createServer((req, res) => {
 
 const metaWss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
+  if (!isAuthed(req)) return socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
   if (req.url.startsWith('/__meta/ws')) {
     metaWss.handleUpgrade(req, socket, head, (ws) => metaWss.emit('connection', ws, req));
   } else {
@@ -750,6 +754,7 @@ async function main() {
     console.log(`\n  LLM Arena running${config.aiMock ? ' (MOCK AI)' : ''}`);
     console.log(`  Local:   http://localhost:${config.port}`);
     for (const ip of lan) console.log(`  Network: http://${ip}:${config.port}`);
+    console.log(`  Password: ${authEnabled ? 'required' : 'none (set ARENA_PASSWORD to require one)'}`);
     console.log(`  Round ${state.round} so far · prompt ${config.promptSeconds}s · round ${config.roundSeconds}s\n`);
   });
 }

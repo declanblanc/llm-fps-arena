@@ -4,3 +4,4 @@ runtime-test-*/
 .claude/
 *.log
 .DS_Store
+*.local.md
