@@ -14,6 +14,9 @@ export const PLAYER = {
   crouchEyeHeight: 1.0,
   headSize: 0.5,
   maxHealth: 100,
+  regenDelayMs: 5000, // time without taking damage before health comes back
+  regenPerSecond: 20,
+  killHeal: 35,
 };
 
 export const MOVE = {

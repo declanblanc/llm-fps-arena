@@ -39,6 +39,7 @@ export class GameRoom {
       deaths: 0,
       streak: 0,
       lastShotAt: 0,
+      regenAt: 0,
       respawnAt: 0,
       spawnProtectUntil: 0,
     };
@@ -133,6 +134,7 @@ export class GameRoom {
   damage(target, amount, attacker, weaponId, head) {
     if (!target.alive) return;
     target.hp = Math.max(0, target.hp - amount);
+    target.regenAt = Date.now() + PLAYER.regenDelayMs;
     const killed = target.hp <= 0;
     if (attacker && attacker !== target) {
       this.send(attacker, { type: 'hit', target: target.id, dmg: amount, head, killed });
@@ -148,9 +150,15 @@ export class GameRoom {
     victim.deaths++;
     victim.streak = 0;
     victim.respawnAt = Date.now() + RESPAWN_MS;
+    let heal = 0;
     if (killer && killer !== victim) {
       killer.kills++;
       killer.streak++;
+      if (killer.alive) {
+        const before = killer.hp;
+        killer.hp = Math.min(PLAYER.maxHealth, killer.hp + PLAYER.killHeal);
+        heal = Math.round(killer.hp - before);
+      }
     }
     this.broadcast({
       type: 'kill',
@@ -161,6 +169,7 @@ export class GameRoom {
       weapon: weaponId,
       head,
       streak: killer?.streak ?? 0,
+      heal,
     });
   }
 
@@ -196,6 +205,9 @@ export class GameRoom {
     for (const p of this.players.values()) {
       if (!p.joined) continue;
       if (!p.alive && now >= p.respawnAt) this.respawn(p);
+      if (p.alive && p.hp < PLAYER.maxHealth && now >= p.regenAt) {
+        p.hp = Math.min(PLAYER.maxHealth, p.hp + PLAYER.regenPerSecond / SERVER_TICK_HZ);
+      }
       list.push({
         id: p.id,
         name: p.name,
@@ -206,7 +218,7 @@ export class GameRoom {
         pitch: p.pitch,
         c: p.crouch,
         w: p.weapon,
-        hp: p.hp,
+        hp: Math.ceil(p.hp),
         alive: p.alive,
         k: p.kills,
         d: p.deaths,
