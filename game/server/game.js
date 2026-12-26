@@ -12,6 +12,7 @@ const HEARTBEAT_MS = 5000;
 const MAX_BUFFERED_BYTES = 64 * 1024;
 const REJOIN_MS = 60000;
 const SHOT_JITTER_MS = 300;
+const ALONE_SNAPSHOT_EVERY = 6;
 const MESSAGE_LIMITS = { chat: { perSecond: 2, burst: 5 }, fx: { perSecond: 60, burst: 120 } };
 
 export class GameRoom {
@@ -23,6 +24,7 @@ export class GameRoom {
     this.round = 0;
     this.colorIndex = 0;
     this.departed = new Map();
+    this.ticks = 0;
     this.interval = setInterval(() => this.tick(), 1000 / SERVER_TICK_HZ);
     this.heartbeat = setInterval(() => this.dropDeadConnections(), HEARTBEAT_MS);
   }
@@ -281,7 +283,8 @@ export class GameRoom {
         prot: now < p.spawnProtectUntil,
       });
     }
-    if (!list.length) return;
+    this.ticks++;
+    if (!list.length || (list.length === 1 && this.ticks % ALONE_SNAPSHOT_EVERY)) return;
     const snapshot = JSON.stringify({ type: 'snap', t: now, players: list });
     for (const p of this.players.values()) {
       if (p.ws.readyState === 1 && p.ws.bufferedAmount < MAX_BUFFERED_BYTES) p.ws.send(snapshot);
