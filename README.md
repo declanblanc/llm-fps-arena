@@ -102,7 +102,7 @@ The seed game renders in HDR with physically based materials, light baked on the
 occlusion, light shafts, ray-traced puddle reflections and bloom. Quality starts at High, drops by itself if
 the frame rate stays under 50 and comes back when there's room; F8 cycles Low / Medium / High / Ultra. It needs WebGL 2 with hardware acceleration.
 
-Textures, models and fonts live in `game/client/assets` (about 4.5 MB, cached by the browser between rounds). They are
+Textures, models and fonts live in `game/client/assets` (about 5 MB, cached by the browser between rounds). They are
 free to use: see [CREDITS.md](game/client/assets/CREDITS.md).
 
 Changes to `game/` only reach a running arena after `npm run reset`, which archives the current game and starts a new one without the
