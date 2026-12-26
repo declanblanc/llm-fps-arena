@@ -877,7 +877,7 @@ proxy.on('error', (err, req, res) => {
 });
 
 async function preloadLinks() {
-  const folders = ['client', 'shared', 'shared/maps'];
+  const folders = ['client', 'client/features', 'shared', 'shared/features', 'shared/maps'];
   const listings = await Promise.all(folders.map((dir) => fsp.readdir(path.join(paths.live, dir)).catch(() => [])));
   const modules = listings.flatMap((names, i) => names.filter((n) => n.endsWith('.js')).map((n) => `/${folders[i]}/${n}`));
   return ['/vendor/three/build/three.module.js', '/vendor/three/build/three.core.js', ...modules]

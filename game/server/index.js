@@ -28,6 +28,9 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+const featureNames = (side) => fs.readdirSync(path.join(ROOT, side, 'features')).filter((f) => f.endsWith('.js')).sort();
+const pageSetup = `<script>ARENA_MAP = ${JSON.stringify(MAP.id)}; ARENA_FEATURES = ${JSON.stringify(featureNames('client'))}</script>`;
+
 const server = http.createServer((req, res) => {
   let p;
   try {
@@ -68,13 +71,13 @@ const server = http.createServer((req, res) => {
     fs.readFile(file, (readErr, data) => {
       if (readErr) return notFound();
       res.writeHead(200, headers);
-      // The page has to load the same map as the server, see shared/map.js
-      res.end(isPage ? String(data).replace('<head>', `<head><script>ARENA_MAP = ${JSON.stringify(MAP.id)}</script>`) : data);
+      res.end(isPage ? String(data).replace('<head>', `<head>${pageSetup}`) : data);
     });
   });
 });
 
 const room = new GameRoom({ sendToSupervisor: (msg) => process.send?.(msg) });
+await room.hooks.load(featureNames('server'), (file) => import(`./features/${file}`), room);
 const wss = new WebSocketServer({
   server,
   path: '/ws',

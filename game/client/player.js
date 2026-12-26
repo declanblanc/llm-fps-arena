@@ -12,8 +12,8 @@ const r3 = (v) => v.map((n) => Math.round(n * 1000) / 1000);
 const BASE_FOV = 75;
 
 export class LocalPlayer {
-  constructor({ camera, input, net, effects, avatars, hud, viewmodel }) {
-    Object.assign(this, { camera, input, net, effects, avatars, hud, viewmodel });
+  constructor({ camera, input, net, effects, avatars, hud, viewmodel, hooks }) {
+    Object.assign(this, { camera, input, net, effects, avatars, hud, viewmodel, hooks });
     this.id = null;
     this.alive = false;
     this.hp = PLAYER.maxHealth;
@@ -103,18 +103,15 @@ export class LocalPlayer {
       const key = (c) => (active && input.isHeld(c) ? 1 : 0);
       const wasGround = this.move.onGround;
       const wasSliding = this.move.slideTime > 0;
-      stepPlayer(
-        this.move,
-        {
-          forward: key('KeyW') - key('KeyS'),
-          right: key('KeyD') - key('KeyA'),
-          jump: !!key('Space'),
-          crouch: !!(key('ShiftLeft') || key('KeyC') || key('ControlLeft')),
-          yaw: this.yaw,
-        },
-        dt,
-        MAP.boxes,
-      );
+      const wish = {
+        forward: key('KeyW') - key('KeyS'),
+        right: key('KeyD') - key('KeyA'),
+        jump: !!key('Space'),
+        crouch: !!(key('ShiftLeft') || key('KeyC') || key('ControlLeft')),
+        yaw: this.yaw,
+      };
+      this.hooks.emit('move', wish, this.move, dt);
+      stepPlayer(this.move, wish, dt, MAP.boxes);
       if (this.move.slideTime > 0 && !wasSliding) sfx.slide();
       if (wasGround && !this.move.onGround && this.move.vel[1] > 0) sfx.jump();
       if (!wasGround && this.move.onGround) sfx.land();
@@ -221,7 +218,24 @@ export class LocalPlayer {
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
     const muzzle = this.viewmodel.toWorld(this.viewmodel.parts.muzzle);
+    const shot = { weapon: def, origin, dir: fwd.toArray(), muzzle: muzzle.toArray(), handled: false };
+    this.hooks.emit('fire', shot);
+    if (!shot.handled) this.fireBullets(def, origin, muzzle, fwd, right, up);
 
+    const recoil = def.recoil * (1 - this.ads * 0.4);
+    this.pitch = Math.min(1.55, this.pitch + recoil);
+    this.yaw += (Math.random() - 0.5) * recoil * 0.4;
+    this.viewmodel.kick(def.recoil);
+    this.effects.muzzle(muzzle.toArray(), fwd.toArray(), def.muzzleScale);
+    this.effects.casing(
+      this.viewmodel.toWorld(this.viewmodel.parts.eject),
+      right.multiplyScalar(2 + Math.random()).addScaledVector(up, 1.5 + Math.random()).addScaledVector(fwd, -0.3),
+      def.casingScale,
+    );
+    sfx.shoot(def.id);
+  }
+
+  fireBullets(def, origin, muzzle, fwd, right, up) {
     const hitboxes = this.avatars.hitboxes(this.id);
     const spread = this.currentSpread();
     const ends = [];
@@ -258,17 +272,5 @@ export class LocalPlayer {
     }
 
     this.net.send({ type: 'shoot', weapon: def.id, origin: r3(origin), ends, hits });
-
-    const recoil = def.recoil * (1 - this.ads * 0.4);
-    this.pitch = Math.min(1.55, this.pitch + recoil);
-    this.yaw += (Math.random() - 0.5) * recoil * 0.4;
-    this.viewmodel.kick(def.recoil);
-    this.effects.muzzle(muzzle.toArray(), fwd.toArray(), def.pellets > 1 || def.scope ? 1.5 : 1);
-    this.effects.casing(
-      this.viewmodel.toWorld(this.viewmodel.parts.eject),
-      right.multiplyScalar(2 + Math.random()).addScaledVector(up, 1.5 + Math.random()).addScaledVector(fwd, -0.3),
-      def.pellets > 1 ? 0.9 : def.scope ? 0.8 : 0.55,
-    );
-    sfx.shoot(def.id);
   }
 }

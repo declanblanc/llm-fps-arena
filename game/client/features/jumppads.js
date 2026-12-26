@@ -1,8 +1,8 @@
-// Draws the map's jump pads (shared/jumppads.js) and launches players who step on one.
+// Draws the map's jump pads (shared/features/jumppads.js) and launches players who step on one.
 // The local player launches themselves; an fx message shows it to everyone else.
 
 import * as THREE from 'three';
-import { JUMP_PAD, launchVelocity } from '../shared/jumppads.js';
+import { JUMP_PAD, launchVelocity } from '../../shared/features/jumppads.js';
 
 const UP = [0, 1, 0];
 const DUST = { count: 10, size: 0.3, grow: 1.4, life: 0.8, color: [0.5, 0.46, 0.4], alpha: 0.35, speed: 3, gravity: -0.2 };
@@ -32,7 +32,7 @@ function arrowTexture() {
   return tex;
 }
 
-export function setupJumpPads(game) {
+export default function jumpPads(game) {
   if (!JUMP_PAD.spots.length) return;
   const { scene, camera, effects, player, net, sfx } = game;
   const R = JUMP_PAD.radius;
@@ -63,8 +63,8 @@ export function setupJumpPads(game) {
     if (volume > 0.03) sfx.launch(volume);
   }
 
-  game.hooks.message.push((msg) => {
-    if (msg.type !== 'fx' || msg.fx !== 'jumppad') return;
+  game.on('msg:fx', (msg) => {
+    if (msg.fx !== 'jumppad') return;
     const p = JUMP_PAD.spots[msg.pad];
     if (p) showLaunch(p, false);
   });
@@ -73,7 +73,7 @@ export function setupJumpPads(game) {
   let vx = 0;
   let vz = 0;
 
-  game.hooks.update.push((dt) => {
+  game.on('update', (dt) => {
     map.offset.y = (map.offset.y - dt * 0.6) % 1;
 
     const move = player.move;

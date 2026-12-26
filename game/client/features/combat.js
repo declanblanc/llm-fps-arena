@@ -5,7 +5,7 @@ const NUMBER_LIFE = 0.8;
 const MERGE_TIME = 0.12; // shotgun pellets add up into one number
 const ARC_LIFE = 1.3;
 
-export function setupCombat(game) {
+export default function combat(game) {
   const { THREE, camera, avatars, player, sfx } = game;
   const hudEl = document.getElementById('hud');
   if (!hudEl) return;
@@ -64,23 +64,18 @@ export function setupCombat(game) {
     // The server gives the health; ammo is counted here
     const lines = [];
     if (msg.heal > 0) lines.push(`+${msg.heal} HEALTH`);
-    if (!player.def.projectile) {
-      player.ammo[player.weapon] = player.def.magSize;
-      player.reloadEnd = 0;
-      lines.push('AMMO REFILLED');
-    }
-    if (!lines.length) return;
+    player.ammo[player.weapon] = player.def.magSize;
+    player.reloadEnd = 0;
+    lines.push('AMMO REFILLED');
     reward.textContent = lines.join('  ·  ');
     reward.style.opacity = '1';
     rewardTime = 1.5;
     sfx.reward();
   }
 
-  game.hooks.message.push((msg) => {
-    if (msg.type === 'hit') onHit(msg);
-    else if (msg.type === 'damaged') onDamaged(msg);
-    else if (msg.type === 'kill') onKill(msg);
-  });
+  game.on('msg:hit', onHit);
+  game.on('msg:damaged', onDamaged);
+  game.on('msg:kill', onKill);
 
   function updateLeader() {
     let top = null;
@@ -96,7 +91,7 @@ export function setupCombat(game) {
     if (leader.textContent !== text) leader.textContent = text;
   }
 
-  game.hooks.update.push((dt) => {
+  game.on('update', (dt) => {
     let ready = false;
     for (const n of numbers) {
       if (n.age >= NUMBER_LIFE) continue;

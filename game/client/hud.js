@@ -1,5 +1,6 @@
 // DOM heads-up display.
 
+import { PLAYER } from '../shared/constants.js';
 import { WEAPONS } from '../shared/weapons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -8,14 +9,14 @@ const hex = (n) => `#${(n ?? 0xffffff).toString(16).padStart(6, '0')}`;
 
 // Many HUD values are set every frame. Writing to the DOM forces style and layout work even when nothing
 // changed, so compare with what's on the page first (reads like these don't trigger layout).
-const setText = (el, text) => {
+export const setText = (el, text) => {
   text = String(text);
   if (el.textContent !== text) el.textContent = text;
 };
-const setHtml = (el, html) => {
+export const setHtml = (el, html) => {
   if (el.innerHTML !== html) el.innerHTML = html;
 };
-const setStyle = (el, prop, value) => {
+export const setStyle = (el, prop, value) => {
   if (el.style.getPropertyValue(prop) !== value) el.style.setProperty(prop, value);
 };
 
@@ -53,7 +54,17 @@ export class Hud {
     this.chatOpen = false;
   }
 
-  setHealth(hp, max = 100) {
+  slot(place = 'top') {
+    const el = document.createElement('div');
+    $(`slots-${place}`).append(el);
+    return el;
+  }
+
+  addHelp(text) {
+    $('help').append(` · ${text}`);
+  }
+
+  setHealth(hp, max = PLAYER.maxHealth) {
     const pct = Math.max(0, Math.min(1, hp / max));
     setStyle(this.el.hpFill, 'width', `${Math.round(pct * 1000) / 10}%`);
     this.el.hpFill.classList.toggle('low', pct <= 0.3);

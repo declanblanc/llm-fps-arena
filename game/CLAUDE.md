@@ -1,44 +1,150 @@
-# Arena — guide for the AI developer
+# Arena: guide for the AI developer
 
 Krunker-style multiplayer browser FPS. Three.js client, Node.js server, JSON over WebSocket.
 Friends are playing while you edit. Your change is checked automatically, then deployed at the end of the round:
 the game server restarts and every player's game page reloads.
 
-## Layout
+## Adding a feature
+
+A new feature is new files, loaded automatically from these folders. Don't list them anywhere:
 
 ```
-server/index.js   HTTP (serves /play, /client/*, /shared/*), WebSocket at /ws, IPC with the supervisor
-server/game.js    GameRoom: players, health, damage, kills, respawns, 30 Hz snapshots
-shared/           Imported by BOTH server (Node) and client (browser). No DOM or Node APIs here.
-  constants.js    tick rates, player size, movement tuning, colors
-  map.js          MAPS (all maps) and MAP (the one being played); documents the map format
-  maps/           one file per map: boxes (axis-aligned: min/max/color/tex), spawns, skyColor (sky/haze tint), scenery...
-  jumppads.js     launch math for MAP.jumpPads
-  weapons.js      WEAPONS table + LOADOUT (hitscan; pellets, spread, recoil, fire rate, ADS FOV)
-  physics.js      stepPlayer(): acceleration, jump, crouch-slide, AABB collision, step-up
-  raycast.js      rayBox / raycastBoxes
-client/index.html page + HUD markup + import map
-client/main.js    bootstrap, server message handling, frame loop, window.game
-client/player.js  LocalPlayer: look, movement, weapons, client-side hit detection, sends state/shoot
-client/avatars.js remote players: snapshot interpolation, soldier models with IK animation, name tags, hitboxes
-client/world.js   map meshes (BUILDERS turns each box into a crate, container, wall...), materials, sky, scenery
-client/gunmodels.js weapon models, used by both the first-person view and other players
-client/gunmaterials.js weapon materials and generated textures (worn edges, walnut, grip texture)
-client/viewmodel.js first-person gun + arms: ADS, recoil, reload, sway (separate scene drawn on top)
-client/effects.js tracers, sparks, smoke, blood, debris, bullet holes, shell casings, muzzle light
-client/lighting.js sun direction/color, sky brightness, haze, exposure: change the mood of the game here
-client/lightbake.js bakes bounced light for MAP.boxes into a lightmap on the GPU at page load
-client/graphics.js render pipeline (HDR, ambient occlusion, light shafts, bloom, grading) and quality levels
-client/fullscreen.js helper for fullscreen shader passes
-client/assets.js  streams textures/models from client/assets/ with placeholders; never blocks startup
-client/assets/    CC0 photoscanned textures, sky, models and fonts (see CREDITS.md). Binary: don't read these.
-client/jumppads.js draws the map's jump pads and launches the local player
-client/combat.js  damage numbers, arcs pointing at attackers, kill rewards, match leader line
-client/hud.js     DOM HUD (health, ammo, killfeed, scoreboard, chat, death screen)
-client/audio.js   synthesized sound effects (WebAudio, no files)
-client/input.js   keyboard/mouse + pointer lock
-client/net.js     WebSocket + server clock estimate
+client/features/<name>.js   export default (game) => { ... }   runs once, before the game connects
+server/features/<name>.js   export default (room) => { ... }   runs once, when the server starts
+shared/features/<name>.js   optional: constants and math both sides import
 ```
+
+Players can vote a feature out, which reverts its commit. That only works if later features haven't edited the same lines,
+so keep everything in the feature's own files and edit other files only when no hook below fits. If a request changes an
+existing feature, edit that feature's file. `client/features/jumppads.js` and `client/features/combat.js` are good
+examples to copy from.
+
+Example: medkits that respawn.
+
+```js
+// server/features/medkits.js
+import { MAP } from '../../shared/map.js';
+const RESPAWN_MS = 15000;
+
+export default (room) => {
+  const kits = (MAP.medkits ?? MAP.spawns.slice(0, 4)).map((pos) => ({ pos, takenUntil: 0 }));
+  const publish = () => room.share('medkits', kits.map((k) => ({ pos: k.pos, up: !k.takenUntil })));
+  publish();
+  room.on('tick', (dt, now) => {
+    for (const kit of kits) {
+      if (kit.takenUntil) {
+        if (now < kit.takenUntil) continue;
+        kit.takenUntil = 0;
+        publish();
+      }
+      for (const p of room.players.values()) {
+        if (!p.alive || p.hp >= 100 || Math.hypot(p.pos[0] - kit.pos[0], p.pos[1] - kit.pos[1], p.pos[2] - kit.pos[2]) > 1.2) continue;
+        p.hp = Math.min(100, p.hp + 50);
+        kit.takenUntil = now + RESPAWN_MS;
+        room.send(p, { type: 'medkit' });
+        publish();
+        break;
+      }
+    }
+  });
+};
+
+// client/features/medkits.js
+export default (game) => {
+  const { THREE, scene, sfx, hud } = game;
+  const geometry = new THREE.BoxGeometry(0.5, 0.25, 0.35);
+  const material = new THREE.MeshStandardMaterial({ color: 0xb8322a, roughness: 0.6 });
+  const meshes = [];
+  game.on('shared:medkits', (kits) => kits.forEach((kit, i) => {
+    if (!meshes[i]) {
+      meshes[i] = new THREE.Mesh(geometry, material);
+      meshes[i].castShadow = true;
+      scene.add(meshes[i]);
+    }
+    meshes[i].position.set(kit.pos[0], kit.pos[1] + 0.4, kit.pos[2]);
+    meshes[i].visible = kit.up;
+  }));
+  game.on('msg:medkit', () => {
+    sfx.tone({ freq: 520, to: 1040, dur: 0.25, gain: 0.2, type: 'sine' });
+    hud.system('Picked up a medkit');
+  });
+  game.on('update', (dt) => meshes.forEach((m) => (m.rotation.y += dt)));
+};
+```
+
+### Server: `room`
+
+| | |
+| --- | --- |
+| `room.on('tick', (dt, now) => …)` | 30×/s |
+| `room.on('join' / 'leave' / 'spawn', (p) => …)` | a player joined, left or respawned |
+| `room.on('damage', (hit) => …)` | before damage: `{target, attacker, weapon, head, amount}`. Change `hit.amount`; 0 cancels |
+| `room.on('kill', ({victim, killer, weapon, head}) => …)` | |
+| `room.on('phase', (phase, previous) => …)` | |
+| `room.on('msg:<type>', (p, msg) => …)` | your own message from a client. Never trust its contents |
+| `room.share(name, value)` | state everyone sees, sent now and to anyone who joins later. Call it when it changes, not every tick |
+| `room.send(p, msg)`, `room.broadcast(msg, exceptId)` | one-off messages |
+| `room.damage(target, amount, attacker, weaponId, head)` | |
+| `room.addBot(name)`, `room.removePlayer(p)` | a player without a connection. Move it by setting `pos`, `vel`, `yaw` on every tick |
+
+`room.players` is a Map of `{id, name, bot, pos, vel, yaw, pitch, crouch, weapon, hp, alive, kills, deaths, …}`. Add your own
+fields to players if you need them.
+
+### Client: `game`
+
+`{THREE, scene, camera, renderer, world, effects, avatars, hud, input, net, player, viewmodel, graphics, sfx, localId, phase, round, shared}`
+
+| | |
+| --- | --- |
+| `game.on('update', (dt, now) => …)` | every frame, after movement |
+| `game.on('move', (wish, move, dt) => …)` | before movement physics. Change `wish` (`forward, right, jump, crouch, yaw`) or `move` (`pos, vel, onGround, …`): double jump, dash, grapple |
+| `game.on('fire', (shot) => …)` | the player fired: `{weapon, origin, dir, muzzle}`. Set `shot.handled = true` to replace the bullets, e.g. with a projectile |
+| `game.on('msg:<type>', (msg) => …)` | any server message, core ones included |
+| `game.on('shared:<name>', (value) => …)` | what the server passed to `room.share` |
+| `game.net.send({type, …})` | to the server. `type: 'fx'` goes to all other players as is, with `from` added: enough for cosmetic things |
+| `game.input.isHeld(code)`, `wasPressed(code)` | search client/ for the key first, so two features don't share one |
+| `game.hud.slot('top' / 'left' / 'right')` | a new element in the HUD. Write to it with `setText`, `setHtml` from client/hud.js |
+| `game.hud.addHelp('E grapple')`, `hud.system(text)`, `hud.streak(text)` | controls list on the start screen, chat line, big centered text |
+| `game.sfx.tone({…})`, `sfx.noise({…})` | make sounds, see client/audio.js |
+
+A handler that throws is switched off until the next deploy. If that happens during the deploy checks or right after the
+deploy, the whole change is rejected.
+
+### Other changes
+
+- **Weapon**: add it to `WEAPONS` in shared/weapons.js, sound and timing included. That's enough to play with it: the model
+  falls back to the rifle. For its own model, add a builder to `BUILDERS` in client/gunmodels.js.
+- **Movement or health tuning**: shared/constants.js.
+- **Map geometry**: push boxes in a shared/maps/ file. Collision, rendering, bullets and baked lighting all use `MAP.boxes`.
+  Pick a `tex` from the list at the top of shared/map.js.
+- **Several maps**: players switch between them, so features must work on all of them. Anything at fixed coordinates belongs
+  in each map's file, read through `MAP`, with a fallback for maps that don't define it. A request to change "the map" means
+  the default map unless it names one. A request for a new map means a new file in shared/maps/ listed in `MAPS`: never
+  overwrite an existing one.
+- **Mood, sun, haze**: client/lighting.js.
+- **Glowing things**: a MeshBasicMaterial with color values above 1, e.g. `new THREE.Color(6, 2, 1)`.
+
+## Layout
+
+Read only what the request needs.
+
+```
+server/game.js       GameRoom: players, health, damage, kills, respawns, snapshots
+server/index.js      HTTP, WebSocket, IPC with the supervisor
+shared/constants.js  rates, player size, movement tuning     shared/weapons.js  WEAPONS
+shared/map.js        MAPS, MAP, the map format               shared/maps/       one file per map
+shared/physics.js    stepPlayer(): movement and collision    shared/raycast.js  rayBox, raycastBoxes
+shared/hooks.js      what runs the events above
+client/main.js       startup, server messages, frame loop    client/player.js   the local player, weapons, hit detection
+client/hud.js        HUD (markup in index.html, style.css)   client/audio.js    sounds
+client/effects.js    tracers, sparks, smoke, blood, debris   client/avatars.js  other players: models, movement, hitboxes
+client/gunmodels.js  weapon models                           client/viewmodel.js  first-person gun and arms
+client/input.js      keyboard and mouse                      client/net.js      WebSocket, server clock
+client/world.js      builds the map's meshes from its boxes (long; only for new kinds of scenery)
+```
+
+Rendering internals that features rarely need: client/graphics.js, lightbake.js, fullscreen.js, gunmaterials.js, assets.js.
+client/assets/ is binary: don't read it.
 
 ## Networking model
 
@@ -51,28 +157,14 @@ client/net.js     WebSocket + server clock estimate
   message when it changes.
 
 Client → server: `hello {name, session}`, `state {p, v, yaw, pitch, crouch, weapon}`, `shoot`, `chat {text}`, `ping {t}`, `fx {...}`
-Server → client: `welcome {id, color, phase, round, serverTime}`, `snap {t, players[]}`, `respawn {p, yaw}`,
-`hit`, `damaged`, `kill`, `shot`, `chat`, `join`, `leave`, `phase {phase, round}`, `pong`, and relayed `fx`.
+Server → client: `welcome {id, color, phase, round, map, serverTime, shared}`, `snap {t, players[]}`, `respawn {p, yaw}`,
+`hit`, `damaged`, `kill`, `shot`, `chat`, `join`, `leave`, `phase {phase, round}`, `pong`, `shared {name, value}`, and relayed `fx`.
 
 `fx` is a generic relay: whatever a client sends with `type:'fx'` is broadcast to everyone else with `from` added.
 It's the quickest way to sync cosmetic things (emotes, sounds, visual effects). Anything that affects gameplay
-fairly (damage, pickups, scoring) should go through server logic in `server/game.js`.
+fairly (damage, pickups, scoring) belongs on the server.
 
-## Extension points
-
-- `window.game` exposes `{THREE, scene, camera, renderer, world, effects, avatars, hud, input, net, player, viewmodel, graphics, sfx, localId, phase, round, hooks}`.
-- `game.hooks.update.push((dt, now) => …)` runs every frame; `game.hooks.message.push((msg) => …)` sees every server message.
-- New weapons: add to `WEAPONS` and `LOADOUT` in shared/weapons.js; give them a model in client/gunmodels.js `BUILDERS`
-  (unknown ids fall back to the rifle) and a sound in client/audio.js. Keys 1-9 are read from each weapon's `key`.
-- New map geometry: push boxes in a shared/maps/ file (collision, rendering and bullets and baked lighting all use MAP.boxes automatically). Pick a `tex` from the list at the top of map.js.
-- There are several maps and players switch between them, so features must work on all of them. Anything placed at fixed
-  coordinates (pickups, portals, props) belongs in each map's file, read through `MAP`, with a fallback for maps
-  that don't define it. A request to change "the map" without naming one means the default map unless it says otherwise;
-  a request for a new or different map means a new file in shared/maps/ listed in `MAPS`: never overwrite an existing one.
-- Light sources that look bright (glow): use a MeshBasicMaterial with color values above 1, e.g. `new THREE.Color(6, 2, 1)`.
-- Movement tuning: shared/constants.js `MOVE`.
-
-## Supervisor contract (do not break — the round system depends on it)
+## Supervisor contract (do not break: the round system depends on it)
 
 - `server/index.js` must listen on `127.0.0.1:${process.env.GAME_PORT}` and then call
   `process.send({type:'ready', map, maps:[{id, name, about}]})`. The supervisor's map selector is built from that. It switches
@@ -134,4 +226,4 @@ and you. Things that have made it lag before:
 - Writing to the DOM every frame when the value didn't change (use the helpers at the top of client/hud.js).
 - Lots of separate meshes. Static map boxes are merged into one mesh per texture in client/world.js; anything that
   moves, changes, or disappears at runtime needs its own mesh (share geometries and materials between copies).
-- Allocating in per-frame code (`hooks.update`, avatar updates). Reuse module-level vectors instead.
+- Allocating in per-frame code (`update`, `move`, avatar updates). Reuse module-level vectors instead.

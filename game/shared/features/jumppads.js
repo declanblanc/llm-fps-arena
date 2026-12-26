@@ -1,8 +1,5 @@
-// Jump pads: step on one and it throws you to the map's landing spot (MAP.jumpPads; maps without it have none).
-// Movement is client-authoritative, so the client launches itself (client/jumppads.js) and tells the others with an
-// fx message.
-import { MOVE } from './constants.js';
-import { MAP } from './map.js';
+import { MOVE } from '../constants.js';
+import { MAP } from '../map.js';
 
 export const JUMP_PAD = { radius: 1.3, spots: [], ...MAP.jumpPads };
 

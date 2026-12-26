@@ -15,8 +15,7 @@ import { LocalPlayer } from './player.js';
 import { Graphics } from './graphics.js';
 import { assetProgress } from './assets.js';
 import { sfx } from './audio.js';
-import { setupCombat } from './combat.js';
-import { setupJumpPads } from './jumppads.js';
+import { Hooks } from '../shared/hooks.js';
 
 const canvas = document.getElementById('game');
 // Antialiasing, resolution and tone mapping are handled by graphics.js, which draws into its own HDR targets.
@@ -30,6 +29,11 @@ const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 500);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
+const hooks = new Hooks((err, where) => {
+  console.error(`[feature] ${where}:`, err);
+  reportError(err);
+});
+
 const world = buildWorld(scene);
 const effects = new Effects(scene);
 const avatars = new Avatars(scene);
@@ -38,7 +42,7 @@ const input = new Input(canvas);
 const viewmodel = new ViewModel(scene, camera);
 const graphics = new Graphics(renderer, scene, camera, viewmodel, world);
 const net = new Net(onMessage);
-const player = new LocalPlayer({ camera, input, net, effects, avatars, hud, viewmodel });
+const player = new LocalPlayer({ camera, input, net, effects, avatars, hud, viewmodel, hooks });
 
 let name = null;
 try {
@@ -46,19 +50,17 @@ try {
 } catch {}
 name ||= `Player${Math.floor(Math.random() * 1000)}`;
 
-// Global handle for debugging and for new features to plug into.
-// hooks.update: (dt, now) => void each frame. hooks.message: (msg) => void for every server message.
 const game = {
   THREE, scene, camera, renderer, world, effects, avatars, hud, input, net, player, viewmodel, graphics, sfx,
   localId: null,
   phase: 'lobby',
   round: 0,
-  hooks: { update: [], message: [] },
+  shared: {},
+  on: (event, handler) => hooks.on(event, handler),
 };
 window.game = game;
 
-setupCombat(game);
-setupJumpPads(game);
+await hooks.load(globalThis.ARENA_FEATURES ?? [], (file) => import(`./features/${file}`), game);
 
 const STREAKS = { 3: 'TRIPLE KILL', 5: 'RAMPAGE', 7: 'UNSTOPPABLE', 10: 'GODLIKE' };
 
@@ -67,7 +69,7 @@ function playerInfo(id) {
 }
 
 function onMessage(msg) {
-  for (const hook of game.hooks.message) hook(msg);
+  hooks.emit(`msg:${msg.type}`, msg);
   switch (msg.type) {
     case 'welcome':
       if (msg.map && msg.map !== MAP.id) return location.reload(); // reconnected to a server that has switched maps
@@ -75,6 +77,10 @@ function onMessage(msg) {
       player.id = msg.id;
       hud.setConnection(true);
       setPhase(msg.phase, msg.round);
+      for (const [key, value] of Object.entries(msg.shared ?? {})) setShared(key, value);
+      break;
+    case 'shared':
+      setShared(msg.name, msg.value);
       break;
     case 'respawn':
       player.respawn(msg.p, msg.yaw);
@@ -105,7 +111,7 @@ function onMessage(msg) {
       const meKiller = msg.killer === game.localId;
       hud.killfeed({ ...msg, isMe: meVictim || meKiller });
       const pos = meVictim ? null : avatars.get(msg.victim)?.p;
-      if (pos) effects.deathBurst([pos[0], pos[1] + 1, pos[2]], playerInfo(msg.victim)?.color ?? 0xffffff);
+      if (pos) effects.deathBurst([pos[0], pos[1] + 1, pos[2]]);
       if (meVictim) {
         player.die();
         hud.setDead(true, msg.killer !== msg.victim ? msg.killerName : '', Date.now() + RESPAWN_MS);
@@ -125,7 +131,7 @@ function onMessage(msg) {
       for (const end of msg.ends) effects.tracer(o, end, def?.tracerColor);
       if (msg.ends.length) {
         const aim = new THREE.Vector3(...msg.ends[0]).sub(new THREE.Vector3(...o)).normalize().toArray();
-        effects.muzzle(o, aim, def?.pellets > 1 ? 1.5 : 1);
+        effects.muzzle(o, aim, def?.muzzleScale);
         effects.spray(o, aim, { count: 5, speed: 9, size: 0.03, life: 0.07, gravity: 0 });
       }
       const dist = camera.position.distanceTo(new THREE.Vector3(...msg.origin));
@@ -148,6 +154,11 @@ function onMessage(msg) {
       hud.setConnection(false);
       break;
   }
+}
+
+function setShared(key, value) {
+  game.shared[key] = value;
+  hooks.emit(`shared:${key}`, value);
 }
 
 function setPhase(phase, round) {
@@ -222,7 +233,7 @@ function frame(t) {
   player.update(dt, now);
   avatars.update(net.serverNow() - INTERP_DELAY_MS, game.localId, dt);
   effects.update(dt);
-  for (const hook of game.hooks.update) hook(dt, now);
+  hooks.emit('update', dt, now);
   hud.showScoreboard(input.held.has('Tab'), avatars.latestPlayers(), game.localId);
   hud.update(dt);
   input.endFrame();
