@@ -250,6 +250,24 @@ function updateClock() {
 }
 setInterval(updateClock, 250);
 
+// The game client measures its round trip to the server every 2s (client/net.js); just display it. The AI can
+// rewrite that code, so anything unexpected only hides the readout.
+function updatePing() {
+  let ms = null;
+  try {
+    const net = frame.contentWindow.game?.net;
+    if (net?.connected && Number.isFinite(net.bestRtt) && Number.isFinite(net.rtt)) ms = Math.round(net.rtt);
+  } catch {}
+  const el = $('ping');
+  if (!el) return;
+  el.hidden = ms === null;
+  if (ms === null) return;
+  const text = `${ms} ms`;
+  if (el.textContent !== text) el.textContent = text;
+  el.className = ms >= 150 ? 'bad' : ms >= 80 ? 'warn' : '';
+}
+setInterval(updatePing, 500);
+
 function renderTicker() {
   const s = state;
   if (!s) return;

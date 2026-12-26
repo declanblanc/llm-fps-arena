@@ -99,6 +99,9 @@ button.ghost { background: rgba(255,255,255,.12); color: #fff; box-shadow: none;
 .us-row.bad .us-bar i { background: #ff6b6b; }
 
 #corner { position: absolute; right: 12px; top: 12px; display: flex; align-items: center; gap: 8px; }
+#ping { background: rgba(10, 13, 20, .78); border-radius: 6px; padding: 5px 10px; font-size: 13px; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; color: #6ee36e; }
+#ping.warn { color: #ffd166; }
+#ping.bad { color: #ff6b6b; }
 #map-btn { padding: 7px 14px; font-size: 13px; background: rgba(10, 13, 20, .78); color: #fff; box-shadow: none; }
 @media (max-width: 1400px) { #map-btn span { display: none; } } /* leaves room for the round banner */
 #notes-btn { padding: 7px 14px; font-size: 13px; }
