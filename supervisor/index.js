@@ -2,6 +2,7 @@
 // (lobby -> prompting -> playing -> intermission), AI jobs, deploys, and rollbacks.
 // Proxies all game traffic to the game server child process.
 
+import crypto from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -25,13 +26,14 @@ const JOIN_MS = 60000; // someone who joins during a reset countdown gets at lea
 const EMPTY_MS = 15000; // how long the lobby can be empty before a reset is called off; page reloads look like that too
 const DEPARTURE_GRACE_MS = 4000;
 const HEARTBEAT_MS = 30000;
+const BOOT_CHECK_EXTENSIONS = 2;
 const MAX_MESSAGE_BYTES = 64 * 1024;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
 
 // ---------- persistent state ----------
 
-// seed: the version of game/ this game started from, see seedGame()
 const byName = (entries = {}) => Object.assign(Object.create(null), entries);
+// seed: the version of game/ this game started from, see seedGame()
 const freshState = (seed = null) => ({ round: 0, changelog: [], promptCounts: byName(), leaderboard: byName(), queue: [], map: '', seed });
 
 function loadState() {
@@ -72,7 +74,7 @@ let job = null;
 let currentRequest = null;
 let lastRound = null;
 let deployCheck = null;
-let deployCounter = 0;
+let deployCounter = Date.now();
 let deployPromise = null;
 let lastDeploy = null;
 let crashTimes = [];
@@ -98,6 +100,8 @@ const usage = new UsageMonitor({
   ],
 });
 
+const idSalt = crypto.randomBytes(16);
+const publicId = (secret) => crypto.createHash('sha256').update(idSalt).update(String(secret || crypto.randomUUID())).digest('hex').slice(0, 24);
 const cleanName = (n) => String(n || '').replace(/[^\w \-.!?]/g, '').trim().slice(0, 20) || 'Player';
 const later = (ms, fn) => timers.push(setTimeout(fn, ms));
 const clearTimers = () => {
@@ -490,6 +494,7 @@ function publicState() {
     serverTime: Date.now(),
     phase,
     round: state.round,
+    deployId: deployCounter,
     phaseEndsAt,
     overtime,
     prompter: prompter && { clientId: prompter.clientId, name: prompter.name },
@@ -751,13 +756,21 @@ async function deploy(request, result) {
 }
 
 function startBootCheck(prevSha, entry) {
-  const check = { id: ++deployCounter, prevSha, entry, reports: new Map(), done: false };
+  const check = { id: ++deployCounter, prevSha, entry, reports: new Map(), extensions: 0, done: false };
   check.promise = new Promise((resolve) => {
     check.resolve = resolve;
   });
   deployCheck = check;
   broadcast({ type: 'reloadGame', deployId: check.id, reason: 'deploy' });
-  check.timer = setTimeout(() => finishBootCheck(check), config.bootCheckSeconds * 1000);
+  const onDeadline = () => {
+    if (!check.reports.size && connectedPlayers().length && check.extensions < BOOT_CHECK_EXTENSIONS) {
+      check.extensions++;
+      check.timer = setTimeout(onDeadline, config.bootCheckSeconds * 1000);
+    } else {
+      finishBootCheck(check);
+    }
+  };
+  check.timer = setTimeout(onDeadline, config.bootCheckSeconds * 1000);
 }
 
 function onBootReport(client, msg) {
@@ -932,8 +945,11 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 metaWss.on('connection', (ws) => {
-  const client = { ws, clientId: null, name: null, joinedAt: Date.now() };
+  const client = { ws, clientId: null, name: null, joinedAt: Date.now(), responsive: true };
   clients.set(ws, client);
+  ws.on('pong', () => {
+    client.responsive = true;
+  });
   ws.on('error', () => {});
   ws.on('message', (raw) => {
     let msg;
@@ -946,7 +962,8 @@ metaWss.on('connection', (ws) => {
     const isPrompter = () => phase === 'prompting' && prompter && prompter.clientId === client.clientId;
     switch (msg.type) {
       case 'hello':
-        client.clientId = String(msg.clientId || '').slice(0, 64) || `anon-${Math.random().toString(36).slice(2)}`;
+        client.clientId = publicId(msg.clientId);
+        send(ws, { type: 'you', clientId: client.clientId });
         client.name = cleanName(msg.name);
         joinReset(client);
         send(ws, publicState());
@@ -994,15 +1011,28 @@ metaWss.on('connection', (ws) => {
   });
   ws.on('close', () => {
     clients.delete(ws);
-    const stillHere = connectedPlayers().some((p) => p.clientId === client.clientId);
-    if (!stillHere && phase === 'prompting' && prompter?.clientId === client.clientId) passPrompter();
-    if (!connectedPlayers().length && phase === 'prompting') goLobby();
     pushState();
     checkResetEmpty();
-    checkVotes();
-    checkSkipVote();
+    setTimeout(() => settleDeparture(client.clientId), DEPARTURE_GRACE_MS);
   });
 });
+
+function settleDeparture(clientId) {
+  const here = connectedPlayers();
+  if (here.some((p) => p.clientId === clientId)) return;
+  if (phase === 'prompting' && prompter?.clientId === clientId) passPrompter();
+  if (phase === 'prompting' && !here.length) goLobby();
+  checkVotes();
+  checkSkipVote();
+}
+
+function dropDeadConnections() {
+  for (const client of clients.values()) {
+    if (!client.responsive) client.ws.terminate();
+    client.responsive = false;
+    if (client.ws.readyState === 1) client.ws.ping();
+  }
+}
 
 // ---------- boot ----------
 
@@ -1035,6 +1065,7 @@ async function main() {
   }
 
   usage.start();
+  setInterval(dropDeadConnections, HEARTBEAT_MS);
   server.listen(config.port, '0.0.0.0', () => {
     const lan = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
     console.log(`\n  LLM Arena running${config.aiMock ? ' (MOCK AI)' : ''}`);

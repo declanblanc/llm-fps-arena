@@ -25,12 +25,12 @@ const storage = (kind) => ({
 const local = storage('localStorage');
 const session = storage('sessionStorage');
 
-// One id per tab, so several tabs on one machine count as separate players.
-let clientId = session.get('arena.clientId');
-if (!clientId) {
-  clientId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  session.set('arena.clientId', clientId);
+let secretId = session.get('arena.clientId');
+if (!secretId) {
+  secretId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  session.set('arena.clientId', secretId);
 }
+let clientId = null;
 let name = local.get('arena.name') || '';
 
 const frame = $('frame');
@@ -73,7 +73,7 @@ const LOG_ICON = { tool: '›', think: '…', status: '●', error: '⚠' };
 
 // ---------- game iframe + boot reporting ----------
 
-function loadFrame(deployId = 0) {
+function loadFrame(deployId) {
   const b = { deployId, errors: [], booted: false, reported: false };
   boot = b;
   frame.src = `/play?v=${Date.now()}`;
@@ -83,7 +83,7 @@ function loadFrame(deployId = 0) {
 }
 
 function sendBoot(b) {
-  if (b !== boot || b.reported || !b.deployId) return;
+  if (b !== boot || b.reported) return;
   b.reported = true;
   send({ type: 'boot', deployId: b.deployId, ok: b.booted && b.errors.length === 0, error: b.errors[0] || '' });
 }
@@ -114,7 +114,7 @@ function connect() {
   ws = new WebSocket(`${proto}://${location.host}/__meta/ws`);
   ws.onopen = () => {
     $('conn-lost').hidden = true;
-    send({ type: 'hello', clientId, name });
+    send({ type: 'hello', clientId: secretId, name });
   };
   ws.onmessage = (ev) => {
     try {
@@ -135,9 +135,13 @@ function send(msg) {
 
 function handle(msg) {
   switch (msg.type) {
+    case 'you':
+      clientId = msg.clientId;
+      break;
     case 'state':
       if (msg.request?.round !== state?.request?.round) log = [];
       state = msg;
+      if (boot?.deployId !== msg.deployId) loadFrame(msg.deployId);
       clockOffset = msg.serverTime - Date.now();
       render();
       break;
@@ -569,7 +573,6 @@ $('join-form').onsubmit = (e) => {
   $('join').hidden = true;
   if (!started) {
     started = true;
-    loadFrame(0);
     connect();
   } else {
     send({ type: 'setName', name });
