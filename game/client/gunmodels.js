@@ -421,7 +421,7 @@ function sniperScan() {
     scan.traverse((o) => {
       if (o.isMesh) o.castShadow = o.receiveShadow = true;
     });
-    await warm(scan);
+    await warm(scan).catch((err) => console.warn('Sniper warm-up failed', err));
     return scan;
   });
   return scanReady;
@@ -456,9 +456,8 @@ const prototypes = new Map();
 export function buildGun(id, { low = false } = {}) {
   const make = BUILDERS[id] || rifle;
   if (make === sniper) return sniper();
-  const key = `${make.name}-${low}`;
-  if (!prototypes.has(key)) prototypes.set(key, make(low));
-  const proto = prototypes.get(key);
+  if (!prototypes.has(make)) prototypes.set(make, {});
+  const proto = (prototypes.get(make)[low ? 'low' : 'full'] ??= make(low));
   const g = proto.clone(true);
   g.userData = { ...proto.userData };
   for (const part of ['mag', 'pump']) if (proto.userData[part]) g.userData[part] = g.children[proto.children.indexOf(proto.userData[part])];
