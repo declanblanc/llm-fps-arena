@@ -3,10 +3,16 @@
 
 import { SERVER_TICK_HZ, RESPAWN_MS, SPAWN_PROTECTION_MS, PLAYER, MOVE, COLORS } from '../shared/constants.js';
 import { MAP } from '../shared/map.js';
-import { WEAPONS, LOADOUT } from '../shared/weapons.js';
+import { weaponById, LOADOUT } from '../shared/weapons.js';
 
 const finite = (n) => typeof n === 'number' && Number.isFinite(n);
 const vec3 = (a) => Array.isArray(a) && a.length === 3 && a.every(finite);
+
+const HEARTBEAT_MS = 5000;
+const MAX_BUFFERED_BYTES = 64 * 1024;
+const REJOIN_MS = 60000;
+const SHOT_JITTER_MS = 300;
+const MESSAGE_LIMITS = { chat: { perSecond: 2, burst: 5 }, fx: { perSecond: 60, burst: 120 } };
 
 export class GameRoom {
   constructor({ sendToSupervisor }) {
@@ -16,7 +22,9 @@ export class GameRoom {
     this.phase = 'lobby';
     this.round = 0;
     this.colorIndex = 0;
+    this.departed = new Map();
     this.interval = setInterval(() => this.tick(), 1000 / SERVER_TICK_HZ);
+    this.heartbeat = setInterval(() => this.dropDeadConnections(), HEARTBEAT_MS);
   }
 
   addClient(ws) {
@@ -38,13 +46,19 @@ export class GameRoom {
       kills: 0,
       deaths: 0,
       streak: 0,
-      lastShotAt: 0,
+      session: null,
+      responsive: true,
+      buckets: {},
       regenAt: 0,
       respawnAt: 0,
       spawnProtectUntil: 0,
     };
     this.players.set(id, player);
 
+    ws.on('error', () => {});
+    ws.on('pong', () => {
+      player.responsive = true;
+    });
     ws.on('message', (raw) => {
       let msg;
       try {
@@ -52,6 +66,7 @@ export class GameRoom {
       } catch {
         return;
       }
+      if (!msg || typeof msg !== 'object') return;
       try {
         this.handle(player, msg);
       } catch (err) {
@@ -60,13 +75,53 @@ export class GameRoom {
     });
     ws.on('close', () => {
       this.players.delete(id);
-      if (player.joined) this.broadcast({ type: 'leave', id, name: player.name });
+      if (!player.joined) return;
+      if (player.session) {
+        const { kills, deaths, streak } = player;
+        this.departed.set(player.session, { kills, deaths, streak, until: Date.now() + REJOIN_MS });
+      }
+      this.broadcast({ type: 'leave', id, name: player.name });
     });
   }
 
+  dropDeadConnections() {
+    for (const p of this.players.values()) {
+      if (!p.responsive) p.ws.terminate();
+      p.responsive = false;
+      if (p.ws.readyState === 1) p.ws.ping();
+    }
+    const now = Date.now();
+    for (const [session, stats] of this.departed) if (stats.until < now) this.departed.delete(session);
+  }
+
+  restoreStats(p, session) {
+    if (typeof session !== 'string' || !session) return;
+    p.session = session.slice(0, 64);
+    const stats = this.departed.get(p.session);
+    if (!stats || stats.until < Date.now()) return;
+    this.departed.delete(p.session);
+    p.kills = stats.kills;
+    p.deaths = stats.deaths;
+    p.streak = stats.streak;
+  }
+
+  allow(p, action, perSecond, burst) {
+    const now = Date.now();
+    const bucket = (p.buckets[action] ||= { tokens: burst, at: now });
+    bucket.tokens = Math.min(burst, bucket.tokens + ((now - bucket.at) / 1000) * perSecond);
+    bucket.at = now;
+    if (bucket.tokens < 1) return false;
+    bucket.tokens--;
+    return true;
+  }
+
   handle(p, msg) {
+    const limit = Object.hasOwn(MESSAGE_LIMITS, msg.type) ? MESSAGE_LIMITS[msg.type] : null;
+    if (limit && !this.allow(p, msg.type, limit.perSecond, limit.burst)) return;
     switch (msg.type) {
       case 'hello': {
+        if (p.joined) return;
+        this.restoreStats(p, msg.session);
         p.name = String(msg.name || p.name).replace(/[^\w \-.!?]/g, '').slice(0, 20) || p.name;
         p.joined = true;
         this.send(p, {
@@ -89,7 +144,7 @@ export class GameRoom {
         if (finite(msg.yaw)) p.yaw = msg.yaw;
         if (finite(msg.pitch)) p.pitch = msg.pitch;
         p.crouch = !!msg.crouch;
-        if (WEAPONS[msg.weapon]) p.weapon = msg.weapon;
+        p.weapon = weaponById(msg.weapon)?.id ?? p.weapon;
         if (p.pos[1] < MOVE.killY) this.kill(p, p, 'fall', false);
         break;
       }
@@ -112,11 +167,11 @@ export class GameRoom {
   }
 
   handleShoot(p, msg) {
-    const weapon = WEAPONS[msg.weapon];
+    const weapon = weaponById(msg.weapon);
     if (!p.alive || !weapon || !vec3(msg.origin)) return;
     const now = Date.now();
-    if (now - p.lastShotAt < weapon.fireIntervalMs * 0.75) return;
-    p.lastShotAt = now;
+    const burst = 1 + SHOT_JITTER_MS / weapon.fireIntervalMs;
+    if (!this.allow(p, `shoot:${weapon.id}`, 1050 / weapon.fireIntervalMs, burst)) return;
     p.spawnProtectUntil = 0;
 
     const ends = Array.isArray(msg.ends) ? msg.ends.filter(vec3).slice(0, weapon.pellets) : [];
@@ -226,7 +281,11 @@ export class GameRoom {
         prot: now < p.spawnProtectUntil,
       });
     }
-    if (list.length) this.broadcast({ type: 'snap', t: now, players: list });
+    if (!list.length) return;
+    const snapshot = JSON.stringify({ type: 'snap', t: now, players: list });
+    for (const p of this.players.values()) {
+      if (p.ws.readyState === 1 && p.ws.bufferedAmount < MAX_BUFFERED_BYTES) p.ws.send(snapshot);
+    }
   }
 
   onSupervisorMessage(msg) {
@@ -235,6 +294,7 @@ export class GameRoom {
     this.phase = msg.phase;
     this.round = msg.round;
     if (msg.phase === 'playing' && prev !== 'playing') {
+      this.departed.clear();
       for (const p of this.players.values()) {
         p.kills = 0;
         p.deaths = 0;

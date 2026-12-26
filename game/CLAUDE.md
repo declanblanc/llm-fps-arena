@@ -45,9 +45,10 @@ client/net.js     WebSocket + server clock estimate
 - Movement is client-authoritative: the client runs `stepPlayer` and sends `state` 30×/s.
 - Hit detection is client-side: the shooter raycasts against interpolated remote hitboxes and sends
   `shoot {weapon, origin, ends, hits:[{id, head}]}`. The server checks fire rate and applies damage.
+- Look up weapons that a client names with `weaponById(id)`, never `WEAPONS[id]`: clients can send anything.
 - The server owns health, kills, deaths, respawns, and broadcasts `snap` 30×/s.
 
-Client → server: `hello {name}`, `state {p, v, yaw, pitch, crouch, weapon}`, `shoot`, `chat {text}`, `ping {t}`, `fx {...}`
+Client → server: `hello {name, session}`, `state {p, v, yaw, pitch, crouch, weapon}`, `shoot`, `chat {text}`, `ping {t}`, `fx {...}`
 Server → client: `welcome {id, color, phase, round, serverTime}`, `snap {t, players[]}`, `respawn {p, yaw}`,
 `hit`, `damaged`, `kill`, `shot`, `chat`, `join`, `leave`, `phase {phase, round}`, `pong`, and relayed `fx`.
 

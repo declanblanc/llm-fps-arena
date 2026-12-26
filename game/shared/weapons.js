@@ -65,4 +65,6 @@ export const WEAPONS = {
   },
 };
 
+export const weaponById = (id) => (typeof id === 'string' && Object.hasOwn(WEAPONS, id) ? WEAPONS[id] : null);
+
 export const LOADOUT = ['rifle', 'shotgun', 'sniper'];
