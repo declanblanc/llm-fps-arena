@@ -18,6 +18,8 @@ const SURFACES = {
   wood: { tex: 'wood', scale: 1.3, albedo: [0.13, 0.09, 0.06], normal: 1.1, metalness: 0 },
   paint: { tex: 'paint', scale: 1.6, albedo: [0.3, 0.3, 0.3], normal: 1, metalness: 0.25 },
 };
+const SHADOW_FROM_MODEL = new Set(['rail', 'roof']);
+const NO_BOX_SHADOW = new Set(['floor', 'barrier']);
 const BOX_SURFACE = { floor: 'floor', plaster: 'concrete', door: 'wood', wall: 'concrete', step: 'concrete', barrier: 'concrete', container: 'corrugated', roof: 'corrugated', crate: 'wood' };
 
 export function mulberry32(a) {
@@ -807,13 +809,15 @@ export function buildWorld(scene) {
     patchMaterial(mat, { baked: !ext, floor: name === 'floor', lightmap, wetness });
     materials[key] = mat;
     const mesh = new THREE.Mesh(out.geometry(key), mat);
-    mesh.castShadow = !ext && name !== 'floor' && name !== 'decal';
+    mesh.castShadow = name === 'barrier';
     mesh.receiveShadow = !ext;
     mesh.userData.kind = name;
     if (name === 'decal') mesh.renderOrder = 1;
     group.add(mesh);
     meshes.push(mesh);
   }
+
+  group.add(...shadowCasters(lightmap));
 
   if (out.lamps.length) {
     const tubes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.95, 0.03, 0.12), new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 7.4, 5) }), out.lamps.length);
@@ -831,6 +835,31 @@ export function buildWorld(scene) {
   dressBarriers(meshes.find((m) => m.userData.kind === 'barrier'), lightmap);
 
   return { group, meshes, sun, sky, lightmap, wetness, materials, update: (renderer, dt) => lightmap.update(renderer, dt) };
+}
+
+function shadowCasters(lightmap) {
+  const material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+  const solid = MAP.boxes.filter((b) => !SHADOW_FROM_MODEL.has(b.tex) && !NO_BOX_SHADOW.has(b.tex));
+  const boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, solid.length);
+  const matrix = new THREE.Matrix4();
+  const size = new THREE.Vector3();
+  solid.forEach((b, i) => {
+    size.set(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
+    matrix.makeScale(size.x, size.y, size.z).setPosition(b.min[0] + size.x / 2, b.min[1] + size.y / 2, b.min[2] + size.z / 2);
+    boxes.setMatrixAt(i, matrix);
+  });
+
+  const detailed = new Collector(lightmap);
+  detailed.lamps = [];
+  MAP.boxes.forEach((b, id) => {
+    if (SHADOW_FROM_MODEL.has(b.tex)) BUILDERS[b.tex](detailed, b, id, mulberry32(id * 7919 + 13));
+  });
+  const casters = [boxes, ...[...detailed.buckets.keys()].filter((key) => !key.startsWith('decal')).map((key) => new THREE.Mesh(detailed.geometry(key), material))];
+  for (const caster of casters) {
+    caster.castShadow = true;
+    caster.frustumCulled = false;
+  }
+  return casters;
 }
 
 // Replaces the plain barrier boxes with rows of the photoscanned barrier, stretched slightly to fill each box.

@@ -1,7 +1,7 @@
 // Weapon models, shared by the first-person view and by other players' hands.
 // Barrels point toward -z, y is up, the origin is just above the trigger, units are meters.
 //
-// buildGun(id) returns a Group whose userData has: muzzle, sight (y of the sight line), grip and support (hand
+// buildGun(id, { low }) returns a Group whose userData has: muzzle, sight (y of the sight line), grip and support (hand
 // positions), eject (shell port) and optional moving parts: mag, pump, bolt.
 
 import * as THREE from 'three';
@@ -36,7 +36,8 @@ function outline(points, path = new THREE.Shape()) {
 
 // Collects primitives per material and merges them, so a gun with ~100 parts costs a handful of draw calls.
 export class Parts {
-  constructor() {
+  constructor({ low = false } = {}) {
+    this.low = low;
     this.lists = new Map();
   }
 
@@ -69,14 +70,14 @@ export class Parts {
   }
 
   box(mat, w, h, d, x, y, z, r = 0.003, rx = 0) {
-    const g = r > 0 ? new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w * 0.45, h * 0.45, d * 0.45)) : new THREE.BoxGeometry(w, h, d);
+    const g = r > 0 && !this.low ? new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w * 0.45, h * 0.45, d * 0.45)) : new THREE.BoxGeometry(w, h, d);
     if (rx) g.rotateX(rx);
     return this.add(mat, g.translate(x, y, z), { wear: rx ? null : boxWear });
   }
 
   // Cylinder along z from z0 (rear) forward to z1
   tube(mat, r, z0, z1, x, y, { r2 = r, open = false, seg = 24 } = {}) {
-    const g = new THREE.CylinderGeometry(r2, r, Math.abs(z1 - z0), seg, 1, open).rotateX(-Math.PI / 2);
+    const g = new THREE.CylinderGeometry(r2, r, Math.abs(z1 - z0), this.low ? 8 : seg, 1, open).rotateX(-Math.PI / 2);
     return this.add(mat, g.translate(x, y, (z0 + z1) / 2));
   }
 
@@ -84,27 +85,28 @@ export class Parts {
   profile(mat, points, width, { bevel = 0.004, x = 0, holes = [] } = {}) {
     const shape = outline(points);
     for (const h of holes) shape.holes.push(outline(h, new THREE.Path()));
-    const g = new THREE.ExtrudeGeometry(shape, { depth: width - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 1, curveSegments: 5 });
+    const g = new THREE.ExtrudeGeometry(shape, { depth: width - bevel * 2, bevelEnabled: !this.low, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 1, curveSegments: this.low ? 1 : 5 });
     g.translate(0, 0, -(width - bevel * 2) / 2).rotateY(Math.PI / 2).translate(x, 0, 0);
     return this.add(mat, g, { smooth: 0.6, wear: (nx) => bevelWear(Math.abs(nx)) });
   }
 
   // Cross-section given as [x, y, cornerRadius?] points, extruded along z from z0 (rear) forward to z1
   along(mat, points, z0, z1, { bevel = 0.0015 } = {}) {
-    const g = new THREE.ExtrudeGeometry(outline(points), { depth: Math.abs(z1 - z0) - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 1, curveSegments: 5 });
+    const g = new THREE.ExtrudeGeometry(outline(points), { depth: Math.abs(z1 - z0) - bevel * 2, bevelEnabled: !this.low, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 1, curveSegments: this.low ? 1 : 5 });
     g.translate(0, 0, Math.min(z0, z1) + bevel);
     return this.add(mat, g, { smooth: 0.6, wear: (nx, ny, nz) => bevelWear(Math.abs(nz)) });
   }
 
   // Lathe around the z axis at height y. points: [forward, radius]
   turn(mat, points, x, y, seg = 28) {
-    const g = new THREE.LatheGeometry(points.map(([f, r]) => new THREE.Vector2(r, f)), seg).rotateX(-Math.PI / 2);
+    const g = new THREE.LatheGeometry(points.map(([f, r]) => new THREE.Vector2(r, f)), this.low ? 10 : seg).rotateX(-Math.PI / 2);
     return this.add(mat, toCreasedNormals(g.translate(x, y, 0), 0.6), { wear: (nx, ny, nz) => bevelWear(Math.abs(nz)) });
   }
 
   // Organic shapes (stocks, grips): oval sections [forward, up, width, height] joined by smooth curves.
   // Height is measured across the path. n: 2 = ellipse, higher = squarer.
   sweep(mat, sections, { n = 2.6, rings = 36, seg = 30, scale = 5 } = {}) {
+    if (this.low) [rings, seg] = [12, 8];
     const curve = (k) => {
       const c = new THREE.CatmullRomCurve3(sections.map((s, i) => new THREE.Vector3(s[k] ?? n, i, 0)), false, 'catmullrom', 0.5);
       return (t) => c.getPoint(t).x;
@@ -204,9 +206,9 @@ const slot = (p, x, f, y, length, height, mat = 'cavity') => {
   p.profile(mat, [[f - l, y - h, h], [f + l, y - h, h], [f + l, y + h, h], [f - l, y + h, h]], 0.0016, { bevel: 0.0003, x });
 };
 
-function rifle() {
+function rifle(simple) {
   const g = new THREE.Group();
-  const p = new Parts();
+  const p = new Parts({ low: simple });
   const BORE = 0.036;
   // Upper receiver: a slab with the round bolt tunnel bulging out of it
   p.profile('dark', [[-0.092, 0.017], [-0.092, 0.05, 0.007], [-0.083, 0.0575, 0.004], [0.128, 0.0575, 0.002], [0.128, 0.0155, 0.003], [0.05, 0.0155]], 0.0315, { bevel: 0.0016 });
@@ -320,7 +322,7 @@ function rifle() {
   p.build(g);
 
   // Curved, ribbed magazine
-  const mag = new Parts();
+  const mag = new Parts({ low: simple });
   mag.profile('polymer', [[0.052, -0.035], [0.116, -0.035], [0.118, -0.09, 0.05], [0.138, -0.178, 0.003], [0.075, -0.194, 0.003], [0.056, -0.11, 0.05]], 0.0235, { bevel: 0.003 });
   for (const x of [-0.0118, 0.0118]) {
     for (const f of [0.0, 0.0155, 0.031]) mag.profile('polymer', [[0.066 + f, -0.062, 0.002], [0.072 + f, -0.062, 0.002], [0.0745 + f, -0.1, 0.04], [0.0925 + f, -0.172 + f * 0.12, 0.002], [0.0865 + f, -0.1735 + f * 0.12, 0.002], [0.068 + f, -0.1, 0.04]], 0.002, { bevel: 0.0007, x });
@@ -332,9 +334,9 @@ function rifle() {
   return g;
 }
 
-function shotgun() {
+function shotgun(simple) {
   const g = new THREE.Group();
-  const p = new Parts();
+  const p = new Parts({ low: simple });
   // Milled receiver with a rounded top
   p.along('blued', [[-0.0185, -0.009, 0.004], [0.0185, -0.009, 0.004], [0.0185, 0.0665, 0.017], [-0.0185, 0.0665, 0.017]], 0.062, -0.142, { bevel: 0.0014 });
   p.sweep('blued', [[-0.06, 0.0288, 0.037, 0.0755, 5], [-0.078, 0.0262, 0.0366, 0.07, 4.6], [-0.094, 0.0205, 0.0355, 0.0565, 4], [-0.104, 0.017, 0.034, 0.047, 3.6]], { rings: 14 });
@@ -387,7 +389,7 @@ function shotgun() {
   p.build(g);
 
   // Ribbed walnut forend on its action bars
-  const pump = new Parts();
+  const pump = new Parts({ low: simple });
   pump.sweep('wood', [[0.236, 0.0135, 0.036, 0.036, 3], [0.243, 0.013, 0.043, 0.042, 3], [0.27, 0.0125, 0.0465, 0.046, 3], [0.38, 0.0125, 0.0465, 0.046, 3], [0.408, 0.0135, 0.043, 0.041, 3], [0.416, 0.014, 0.036, 0.035, 3]], { rings: 40 });
   for (let i = 0; i < 11; i++) pump.sweep('cavity', [[0.272 + i * 0.0104, 0.0125, 0.0476, 0.0471, 3], [0.2742 + i * 0.0104, 0.0125, 0.0476, 0.0471, 3]], { rings: 1 });
   for (const x of [-0.0138, 0.0138]) pump.box('steel', 0.0024, 0.009, 0.12, x, 0.0165, -0.18, 0.0008);
@@ -397,30 +399,52 @@ function shotgun() {
   return g;
 }
 
-function sniper() {
-  const g = new THREE.Group();
-  // Simple stand-in until the scanned rifle has streamed in
+let stubPrototype = null;
+function sniperStub() {
+  if (stubPrototype) return stubPrototype;
   const p = new Parts();
   p.sweep('wood', [[-0.4, -0.04, 0.04, 0.12], [-0.12, -0.01, 0.036, 0.05], [0.1, 0.0, 0.044, 0.05], [0.42, 0.008, 0.034, 0.03]]);
   p.tube('steel', 0.01, 0.1, -0.8, 0, 0.035);
-  const stub = p.build();
+  stubPrototype = p.build();
+  return stubPrototype;
+}
+
+let warm = async () => {};
+export const warmModels = (compile) => {
+  warm = compile;
+};
+
+let scanReady = null;
+function sniperScan() {
+  scanReady ??= model('sniper.glb').then(async (scan) => {
+    if (!scan) return null;
+    scan.traverse((o) => {
+      if (o.isMesh) o.castShadow = o.receiveShadow = true;
+    });
+    await warm(scan);
+    return scan;
+  });
+  return scanReady;
+}
+
+function sniper() {
+  const g = new THREE.Group();
+  const stub = sniperStub().clone();
   g.add(stub);
   g.userData = { muzzle: [0, 0.031, -0.87], sight: 0.082, adsZ: -0.3, grip: [0, -0.03, 0.1], support: [0.008, 0.004, -0.27], eject: [0.03, 0.05, -0.02] };
-  model('sniper.glb').then((scan) => {
+  sniperScan().then((scan) => {
     if (!scan) return;
     const rifle3d = scan.clone(true);
     rifle3d.rotation.y = Math.PI / 2;
     rifle3d.position.set(0, 0, -0.27);
     const bolt = [];
     rifle3d.traverse((o) => {
-      if (o.isMesh) o.castShadow = o.receiveShadow = true;
       if (/bolt_[ab]$/.test(o.name)) bolt.push(o);
     });
     for (const b of bolt) b.userData.homeX = b.position.x;
     g.userData.bolt = bolt;
     g.remove(stub);
     g.add(rifle3d);
-    g.userData.onLoaded?.();
   });
   return g;
 }
@@ -429,11 +453,12 @@ export const BUILDERS = { rifle, shotgun, sniper };
 const prototypes = new Map();
 
 // Every call returns a separate model (moving parts are independent) that shares geometry and materials.
-export function buildGun(id) {
+export function buildGun(id, { low = false } = {}) {
   const make = BUILDERS[id] || rifle;
   if (make === sniper) return sniper();
-  if (!prototypes.has(make)) prototypes.set(make, make());
-  const proto = prototypes.get(make);
+  const key = `${make.name}-${low}`;
+  if (!prototypes.has(key)) prototypes.set(key, make(low));
+  const proto = prototypes.get(key);
   const g = proto.clone(true);
   g.userData = { ...proto.userData };
   for (const part of ['mag', 'pump']) if (proto.userData[part]) g.userData[part] = g.children[proto.children.indexOf(proto.userData[part])];
