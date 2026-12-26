@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { validate } from '../supervisor/deploy.js';
+import { validate } from '../supervisor/checks.js';
 import { config } from '../supervisor/config.js';
 
 async function gameWith(t, file, edit) {

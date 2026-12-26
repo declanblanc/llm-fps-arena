@@ -12,7 +12,9 @@ import httpProxy from 'http-proxy';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { authEnabled, handleLogin, isAuthed } from './auth.js';
-import { ensureLive, liveHead, promote, rollbackTo, revertCommit, liveHas, validate, git, seedGame } from './deploy.js';
+import { ensureLive, liveHead, promote, rollbackTo, revertCommit, liveHas, git, seedGame } from './deploy.js';
+import { validate } from './checks.js';
+import { sandboxed } from './sandbox.js';
 import { archiveGame, deleteArchive, clearGameLogs, swapIn, swapBack, dropPrevious } from './archive.js';
 import { GameProcess } from './gameProcess.js';
 import { AiJob, classifyFailure } from './ai.js';
@@ -1072,6 +1074,7 @@ async function main() {
     console.log(`  Local:   http://localhost:${config.port}`);
     for (const ip of lan) console.log(`  Network: http://${ip}:${config.port}`);
     console.log(`  Password: ${authEnabled ? 'required' : 'none (set ARENA_PASSWORD to require one)'}`);
+    if (!sandboxed) console.log('  WARNING: AI-written server code can read and write your files. Update Node to 22.13 or newer to sandbox it.');
     console.log(`  Round ${state.round} so far · prompt ${config.promptSeconds}s · round ${config.roundSeconds}s\n`);
   });
 }
