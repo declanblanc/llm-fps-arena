@@ -11,6 +11,7 @@ import { forkGame } from './sandbox.js';
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAX_PARALLEL_MAPS = 4;
+const LOGGED_ERROR = /^\[feature\]|\b(TypeError|ReferenceError|SyntaxError|RangeError|ERR_ACCESS_DENIED)\b/m;
 
 async function listJs(dir) {
   const out = [];
@@ -76,9 +77,12 @@ async function smokeTest(dir, map = '', onMaps = () => {}) {
   const errors = [];
   const port = await freePort();
   let output = '';
+  let firstError = '';
   const child = forkGame(dir, { port, map });
   const capture = (d) => {
-    output = (output + d).slice(-6000);
+    const all = output + d;
+    if (!firstError && LOGGED_ERROR.test(all)) firstError = all.slice(Math.max(0, all.search(LOGGED_ERROR) - 200)).slice(0, 3000);
+    output = all.slice(-6000);
   };
   child.stdout.on('data', capture);
   child.stderr.on('data', capture);
@@ -148,13 +152,14 @@ async function smokeTest(dir, map = '', onMaps = () => {}) {
     if (exitCode !== null) throw new Error(`Game server crashed during the bot test (code ${exitCode}).`);
     if (!a.msgs.some((m) => m.type === 'snap')) errors.push('Clients never received a "snap" message.');
     if (!ipc.some((m) => m?.type === 'roundResults')) errors.push('Game server did not send {type:"roundResults"} over IPC when the phase left "playing".');
-    if (/^\[feature\]|\b(TypeError|ReferenceError|SyntaxError|RangeError|ERR_ACCESS_DENIED)\b/m.test(output)) errors.push('Errors were logged by the game server.');
+    if (firstError) errors.push('Errors were logged by the game server.');
   } catch (err) {
     errors.push(err.message);
   } finally {
     for (const bot of bots) bot.ws.terminate();
     child.kill('SIGKILL');
   }
+  if (firstError && !output.includes(firstError)) errors.push(`First error logged by the game server:\n${firstError.trim()}`);
   if (errors.length && output.trim()) errors.push(`Game server output:\n${output.trim()}`);
   return errors;
 }

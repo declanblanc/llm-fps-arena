@@ -28,7 +28,10 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
-const featureNames = (side) => fs.readdirSync(path.join(ROOT, side, 'features')).filter((f) => f.endsWith('.js')).sort();
+function featureNames(side) {
+  const dir = path.join(ROOT, side, 'features');
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort() : [];
+}
 const pageSetup = `<script>ARENA_MAP = ${JSON.stringify(MAP.id)}; ARENA_FEATURES = ${JSON.stringify(featureNames('client'))}</script>`;
 
 const server = http.createServer((req, res) => {

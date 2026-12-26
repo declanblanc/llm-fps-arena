@@ -28,10 +28,19 @@ describe('features', { concurrency: true }, () => {
   });
 
   test('a feature that throws in a handler fails the deploy checks', async (t) => {
-    const dir = await gameWith(t, { 'server/features/bad.js': "export default (room) => room.on('tick', () => { throw new Error('boom'); });" });
+    const dir = await gameWith(t, { 'server/features/bad.js': `export default (room) => {
+      room.on('tick', () => { throw new Error('boom'); });
+      room.on('tick', () => console.log('x'.repeat(500)));
+    };` });
     const { ok, errors } = await validate(dir);
     assert.equal(ok, false);
     assert.match(errors.join('\n'), /bad\.js, on "tick".*boom/s);
+  });
+
+  test('a client file without a feature in it fails the deploy checks', async (t) => {
+    const { ok, errors } = await validate(await gameWith(t, { 'client/features/helper.js': 'export const helper = 1;' }));
+    assert.equal(ok, false);
+    assert.match(errors.join('\n'), /helper\.js.*export default/);
   });
 
   test('features can add bots, change damage, share state and handle messages without touching core files', async (t) => {
