@@ -83,6 +83,13 @@ test('features hear that a player joined before that player spawns', (t) => {
   assert.deepEqual(events, ['join', 'spawn', 'join', 'spawn']);
 });
 
+test('a feature can choose where a player spawns', (t) => {
+  const { room, join } = setup(t);
+  room.on('spawn', (p) => (p.pos = [7, 0, 7]));
+  const { ws } = join('a');
+  assert.deepEqual(ws.sent.find((m) => m.type === 'respawn').p, [7, 0, 7]);
+});
+
 test('spawn protection also covers damage dealt by features', (t) => {
   const { room, join, advance } = setup(t);
   const a = join('a');
