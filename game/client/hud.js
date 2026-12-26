@@ -9,11 +9,13 @@ const hex = (n) => `#${(n ?? 0xffffff).toString(16).padStart(6, '0')}`;
 
 // Many HUD values are set every frame. Writing to the DOM forces style and layout work even when nothing
 // changed, so compare with what's on the page first (reads like these don't trigger layout).
+const written = new WeakMap();
 export const setText = (el, text) => {
   text = String(text);
-  if (el.textContent !== text) el.textContent = text;
+  if (el.textContent === text) return;
+  written.delete(el);
+  el.textContent = text;
 };
-const written = new WeakMap();
 export const setHtml = (el, html) => {
   if (written.get(el) === html) return;
   written.set(el, html);

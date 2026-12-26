@@ -42,6 +42,7 @@ const hud = new Hud();
 const input = new Input(canvas);
 const viewmodel = new ViewModel(scene, camera);
 const graphics = new Graphics(renderer, scene, camera, viewmodel, world);
+warmModels((object) => graphics.warm(object));
 const net = new Net((msg) => {
   onMessage(msg);
   hooks.emit(`msg:${msg.type}`, msg);
@@ -260,7 +261,6 @@ function frame(t) {
 }
 avatars.prewarm();
 effects.prewarm();
-warmModels((object) => graphics.warm(object));
 graphics.prepare().then(() => {
   last = performance.now();
   requestAnimationFrame(frame);
