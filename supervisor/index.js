@@ -23,16 +23,21 @@ const MAX_QUEUE = 5; // banked requests waiting for the AI
 const MAX_ATTEMPTS = 3; // runs of the same request before giving up on it
 const JOIN_MS = 60000; // someone who joins during a reset countdown gets at least this long to object
 const EMPTY_MS = 15000; // how long the lobby can be empty before a reset is called off; page reloads look like that too
+const DEPARTURE_GRACE_MS = 4000;
+const HEARTBEAT_MS = 30000;
+const MAX_MESSAGE_BYTES = 64 * 1024;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
 
 // ---------- persistent state ----------
 
 // seed: the version of game/ this game started from, see seedGame()
-const freshState = (seed = null) => ({ round: 0, changelog: [], promptCounts: {}, leaderboard: {}, queue: [], map: '', seed });
+const byName = (entries = {}) => Object.assign(Object.create(null), entries);
+const freshState = (seed = null) => ({ round: 0, changelog: [], promptCounts: byName(), leaderboard: byName(), queue: [], map: '', seed });
 
 function loadState() {
   try {
-    return { ...freshState(), ...JSON.parse(fs.readFileSync(paths.state, 'utf8')) };
+    const saved = JSON.parse(fs.readFileSync(paths.state, 'utf8'));
+    return { ...freshState(), ...saved, promptCounts: byName(saved.promptCounts), leaderboard: byName(saved.leaderboard) };
   } catch {
     return freshState();
   }
@@ -45,8 +50,12 @@ function saveState() {
   setTimeout(async () => {
     saveQueued = false;
     const tmp = `${paths.state}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify(state, null, 2));
-    await fsp.rename(tmp, paths.state);
+    try {
+      await fsp.writeFile(tmp, JSON.stringify(state, null, 2));
+      await fsp.rename(tmp, paths.state);
+    } catch (err) {
+      console.error('[state] could not save:', err.message);
+    }
   }, 200);
 }
 
@@ -768,12 +777,15 @@ async function finishBootCheck(check) {
   const good = reports.filter((r) => r.ok);
   const nobodyLoaded = connectedPlayers().length > 0 && reports.length === 0;
   console.log(`[boot] deploy ${check.id}: ${good.length} ok, ${bad.length} errors${nobodyLoaded ? ', no reports' : ''}`);
-  if ((bad.length && bad.length >= good.length) || nobodyLoaded) {
-    const error = bad[0]?.error || 'the game page never finished loading';
-    await rollback(check.entry, `broke the game in the browser (${error})`);
+  try {
+    if ((bad.length && bad.length >= good.length) || nobodyLoaded) {
+      const error = bad[0]?.error || 'the game page never finished loading';
+      await rollback(check.entry, `broke the game in the browser (${error})`);
+    }
+  } finally {
+    if (deployCheck === check) deployCheck = null;
+    check.resolve();
   }
-  if (deployCheck === check) deployCheck = null;
-  check.resolve();
 }
 
 async function rollback(entry, why) {
@@ -793,12 +805,15 @@ async function rollback(entry, why) {
 
 game.on('message', (msg) => {
   if (msg?.type !== 'roundResults' || !Array.isArray(msg.scores)) return;
-  const scores = msg.scores.slice(0, 32);
+  const scores = msg.scores
+    .filter((s) => s && typeof s === 'object')
+    .slice(0, 32)
+    .map((s) => ({ name: cleanName(s.name), kills: Number(s.kills) || 0, deaths: Number(s.deaths) || 0 }));
   if (lastRound && lastRound.round === msg.round) lastRound.scores = scores;
   scores.forEach((s, i) => {
     const row = (state.leaderboard[s.name] ||= { kills: 0, deaths: 0, wins: 0 });
-    row.kills += Number(s.kills) || 0;
-    row.deaths += Number(s.deaths) || 0;
+    row.kills += s.kills;
+    row.deaths += s.deaths;
     if (i === 0 && s.kills > 0) row.wins++;
   });
   saveState();
@@ -864,6 +879,7 @@ function serveFile(res, baseDir, relPath, cache = 'no-store') {
 function servePlay(req, res) {
   const upstream = http.get({ host: '127.0.0.1', port: config.gamePort, path: req.url, headers: { accept: 'text/html' } }, (up) => {
     let body = '';
+    up.on('error', () => res.destroy());
     up.setEncoding('utf8');
     up.on('data', (d) => (body += d));
     up.on('end', () => {
@@ -883,11 +899,20 @@ function servePlay(req, res) {
   });
 }
 
+function requestPath(req) {
+  try {
+    const p = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    return p.includes('\0') ? null : p;
+  } catch {
+    return null;
+  }
+}
+
 const server = http.createServer((req, res) => {
   if (!isAuthed(req)) return handleLogin(req, res);
-  if (req.url === '/__login') return res.writeHead(303, { Location: '/' }).end(); // already signed in
-  const url = new URL(req.url, 'http://localhost');
-  const p = decodeURIComponent(url.pathname);
+  if (req.url === '/__login') return res.writeHead(303, { Location: '/' }).end();
+  const p = requestPath(req);
+  if (p === null) return res.writeHead(400).end('bad request');
   if (p === '/' || p === '/index.html') return serveFile(res, paths.public, 'index.html');
   if (p.startsWith('/__meta/')) return serveFile(res, paths.public, p.slice('/__meta/'.length));
   if (p.startsWith('/vendor/three/')) return serveFile(res, paths.three, p.slice('/vendor/three/'.length), 'public, max-age=3600');
@@ -895,8 +920,9 @@ const server = http.createServer((req, res) => {
   proxy.web(req, res);
 });
 
-const metaWss = new WebSocketServer({ noServer: true });
+const metaWss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
 server.on('upgrade', (req, socket, head) => {
+  socket.on('error', () => {});
   if (!isAuthed(req)) return socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
   if (req.url.startsWith('/__meta/ws')) {
     metaWss.handleUpgrade(req, socket, head, (ws) => metaWss.emit('connection', ws, req));
@@ -908,6 +934,7 @@ server.on('upgrade', (req, socket, head) => {
 metaWss.on('connection', (ws) => {
   const client = { ws, clientId: null, name: null, joinedAt: Date.now() };
   clients.set(ws, client);
+  ws.on('error', () => {});
   ws.on('message', (raw) => {
     let msg;
     try {
@@ -915,6 +942,7 @@ metaWss.on('connection', (ws) => {
     } catch {
       return;
     }
+    if (!msg || typeof msg !== 'object') return;
     const isPrompter = () => phase === 'prompting' && prompter && prompter.clientId === client.clientId;
     switch (msg.type) {
       case 'hello':
@@ -1024,6 +1052,7 @@ const shutdown = async () => {
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+process.on('unhandledRejection', (err) => console.error('[supervisor] unhandled rejection:', err));
 
 main().catch((err) => {
   console.error(err);

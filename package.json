@@ -10,7 +10,8 @@
     "restore": "node supervisor/restore.js",
     "share": "bash scripts/share.sh",
     "stop": "bash scripts/stop.sh",
-    "mock": "AI_MOCK=1 ROUND_SECONDS=40 PROMPT_SECONDS=30 node supervisor/index.js"
+    "mock": "AI_MOCK=1 ROUND_SECONDS=40 PROMPT_SECONDS=30 node supervisor/index.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "http-proxy": "^1.18.1",
