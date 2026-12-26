@@ -24,7 +24,6 @@ export class Hud {
     this.el = {
       crosshair: $('crosshair'),
       hitmarker: $('hitmarker'),
-      scope: $('scope'),
       vignette: $('vignette'),
       shield: $('spawn-shield'),
       killfeed: $('killfeed'),
@@ -45,6 +44,7 @@ export class Hud {
       scoreRows: $('score-rows'),
       clickToPlay: $('click-to-play'),
       conn: $('conn'),
+      loading: $('loading'),
     };
     this.hitTimer = 0;
     this.vignette = 0;
@@ -57,6 +57,7 @@ export class Hud {
     const pct = Math.max(0, Math.min(1, hp / max));
     setStyle(this.el.hpFill, 'width', `${Math.round(pct * 1000) / 10}%`);
     this.el.hpFill.classList.toggle('low', pct <= 0.3);
+    this.el.hpText.classList.toggle('low', pct <= 0.3);
     setText(this.el.hpText, Math.ceil(hp));
   }
 
@@ -105,8 +106,19 @@ export class Hud {
     setStyle(this.el.crosshair, '--gap', `${Math.round(px)}px`);
   }
 
+  // 1 = invisible: aiming down sights uses the gun's own sight
+  setCrosshairFade(k) {
+    setStyle(this.el.crosshair, 'opacity', String(Math.round((1 - Math.min(1, k * 1.4)) * 20) / 20));
+  }
+
+  // Thin progress line while textures and models stream in (the game is playable meanwhile)
+  setLoading(k) {
+    setStyle(this.el.loading, 'transform', `scaleX(${Math.round(k * 100) / 100})`);
+    this.el.loading.classList.toggle('done', k >= 1);
+  }
+
+  // The scope itself is drawn in graphics.js; it has its own reticle
   showScope(show) {
-    this.el.scope.classList.toggle('show', show);
     this.el.crosshair.classList.toggle('hidden', show);
   }
 

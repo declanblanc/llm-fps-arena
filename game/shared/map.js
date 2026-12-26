@@ -1,5 +1,13 @@
 // Arena layout. Every solid is an axis-aligned box: { min:[x,y,z], max:[x,y,z], color, tex }.
-// y is up; the floor top is at y = 0. Used for rendering, collision, and bullet occlusion.
+// y is up; the floor top is at y = 0. Used for rendering, collision, bullet occlusion and light baking.
+//
+// tex picks how client/world.js dresses the box up (the solid shape stays exactly the box):
+//   floor      worn concrete slabs with puddles      wall   concrete, with pillars and trim when it's long and tall
+//   container  stack of shipping containers          crate  wooden crate
+//   barrier    concrete road barriers                step   concrete step with a yellow metal edge
+//   rail       painted steel parapet                 roof   corrugated sheet on steel beams
+//   block      plain painted metal (the default)
+// color tints the material; surfaces are photographed, so whites and muted colors look best.
 
 const boxes = [];
 
@@ -17,15 +25,16 @@ const HALF = 40;
 const WALL_H = 9;
 
 const C = {
-  floor: 0xd9c48f,
-  wall: 0xb8c0cc,
-  tower: 0x7a8ca8,
-  stair: 0x9aa9c0,
-  crate: 0xc98a4b,
-  crateDark: 0xa86d36,
-  cover: 0x8fbf6b,
-  platform: 0x6f9fd8,
-  accent: 0xe86a5a,
+  floor: 0xf2ece0,
+  wall: 0xe6e2da,
+  tower: 0xd5d3cf,
+  stair: 0xd8d4cc,
+  crate: 0xffe9cf,
+  crateDark: 0xd9c0a4,
+  cover: 0xffffff,
+  platform: 0x4f8fc4,
+  roof: 0x8d9aa3,
+  accent: 0xe0702f,
 };
 
 // Floor
@@ -42,21 +51,21 @@ box(0, 0, 0, 10, 3, 10, C.tower, 'wall');
 for (let k = 1; k <= 5; k++) {
   const h = k * 0.5;
   const dz = 5 + (5 - k) + 0.5;
-  box(-3.5, 0, dz, 3, h, 1, C.stair, 'block');
-  box(3.5, 0, -dz, 3, h, 1, C.stair, 'block');
+  box(-3.5, 0, dz, 3, h, 1, C.stair, 'step');
+  box(3.5, 0, -dz, 3, h, 1, C.stair, 'step');
 }
 // Parapets, leaving a gap where each staircase arrives
-box(1.5, 3, 4.75, 7, 1.1, 0.5, C.accent, 'block');
-box(-1.5, 3, -4.75, 7, 1.1, 0.5, C.accent, 'block');
+box(1.5, 3, 4.75, 7, 1.1, 0.5, C.accent, 'rail');
+box(-1.5, 3, -4.75, 7, 1.1, 0.5, C.accent, 'rail');
 
 // East and west raised catwalks (top y=2.5) with stairs at one end
 for (const side of [-1, 1]) {
   const x = side * 33;
-  box(x, 0, 6, 8, 2.5, 22, C.platform, 'wall');
+  box(x, 0, 6, 8, 2.5, 22, C.platform, 'container');
   for (let k = 1; k <= 4; k++) {
-    box(x, 0, -5 - (4 - k) - 0.5, 8, k * 0.5, 1, C.stair, 'block');
+    box(x, 0, -5 - (4 - k) - 0.5, 8, k * 0.5, 1, C.stair, 'step');
   }
-  box(x - side * 3.75, 2.5, 8, 0.5, 1.1, 18, C.accent, 'block');
+  box(x - side * 3.75, 2.5, 8, 0.5, 1.1, 18, C.accent, 'rail');
 }
 
 // Corner bunkers: L-shaped walls
@@ -65,7 +74,7 @@ for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
   const cz = sz * 28;
   box(cx, 0, cz, 10, 4, 1, C.wall, 'wall');
   box(cx + sx * 4.5, 0, cz - sz * 4, 1, 4, 8, C.wall, 'wall');
-  box(cx - sx * 1.5, 4, cz - sz * 1.5, 7, 0.4, 4, C.platform, 'block');
+  box(cx - sx * 1.5, 4, cz - sz * 1.5, 7, 0.4, 4, C.roof, 'roof');
 }
 
 // Crates and stacks
@@ -81,12 +90,12 @@ for (const [x, z, s, y = 0] of crates) {
 }
 
 // Low cover walls (crouch height)
-box(-10, 0, 8, 6, 1.1, 0.6, C.cover, 'block');
-box(10, 0, -8, 6, 1.1, 0.6, C.cover, 'block');
-box(-20, 0, -30, 0.6, 1.1, 6, C.cover, 'block');
-box(20, 0, 30, 0.6, 1.1, 6, C.cover, 'block');
-box(-8, 0, -32, 8, 1.1, 0.6, C.cover, 'block');
-box(8, 0, 32, 8, 1.1, 0.6, C.cover, 'block');
+box(-10, 0, 8, 6, 1.1, 0.6, C.cover, 'barrier');
+box(10, 0, -8, 6, 1.1, 0.6, C.cover, 'barrier');
+box(-20, 0, -30, 0.6, 1.1, 6, C.cover, 'barrier');
+box(20, 0, 30, 0.6, 1.1, 6, C.cover, 'barrier');
+box(-8, 0, -32, 8, 1.1, 0.6, C.cover, 'barrier');
+box(8, 0, 32, 8, 1.1, 0.6, C.cover, 'barrier');
 
 export const MAP = {
   name: 'Sandbox Arena',
@@ -97,8 +106,6 @@ export const MAP = {
     [0, 0, -36], [0, 0, 36], [-20, 0, 0], [20, 0, 0],
     [-33, 2.5, 12], [33, 2.5, 12], [0, 3, 0], [-10, 0, -22], [10, 0, 22],
   ],
-  skyColor: 0x9fd3ff,
-  fogColor: 0xbfe3ff,
-  fogNear: 40,
-  fogFar: 140,
+  // Tints the sky and the light and haze that come from it. White leaves the photographed sky as it is.
+  skyColor: 0xffffff,
 };

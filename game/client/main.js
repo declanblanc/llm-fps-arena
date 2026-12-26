@@ -11,13 +11,13 @@ import { Input } from './input.js';
 import { Net } from './net.js';
 import { ViewModel } from './viewmodel.js';
 import { LocalPlayer } from './player.js';
+import { Graphics } from './graphics.js';
+import { assetProgress } from './assets.js';
 import { sfx } from './audio.js';
 
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-// Render at CSS pixel resolution. Up to 1.5x on high-DPI screens meant up to 2.25x the pixels (plus MSAA) for a
-// blocky art style that barely benefits.
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1));
+// Antialiasing, resolution and tone mapping are handled by graphics.js, which draws into its own HDR targets.
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, stencil: false, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.autoClear = false;
@@ -32,7 +32,8 @@ const effects = new Effects(scene);
 const avatars = new Avatars(scene);
 const hud = new Hud();
 const input = new Input(canvas);
-const viewmodel = new ViewModel();
+const viewmodel = new ViewModel(scene, camera);
+const graphics = new Graphics(renderer, scene, camera, viewmodel, world);
 const net = new Net(onMessage);
 const player = new LocalPlayer({ camera, input, net, effects, avatars, hud, viewmodel });
 
@@ -45,7 +46,7 @@ name ||= `Player${Math.floor(Math.random() * 1000)}`;
 // Global handle for debugging and for new features to plug into.
 // hooks.update: (dt, now) => void each frame. hooks.message: (msg) => void for every server message.
 const game = {
-  THREE, scene, camera, renderer, world, effects, avatars, hud, input, net, player, viewmodel, sfx,
+  THREE, scene, camera, renderer, world, effects, avatars, hud, input, net, player, viewmodel, graphics, sfx,
   localId: null,
   phase: 'lobby',
   round: 0,
@@ -89,6 +90,7 @@ function onMessage(msg) {
       break;
     case 'damaged':
       hud.damageFlash(msg.dmg);
+      graphics.hurt = Math.min(1, graphics.hurt + msg.dmg / 60);
       sfx.hurt();
       break;
     case 'kill': {
@@ -110,8 +112,13 @@ function onMessage(msg) {
     }
     case 'shot': {
       const def = WEAPONS[msg.weapon];
-      const o = [msg.origin[0], msg.origin[1] - 0.25, msg.origin[2]];
+      const o = avatars.shoot(msg.id) || [msg.origin[0], msg.origin[1] - 0.25, msg.origin[2]];
       for (const end of msg.ends) effects.tracer(o, end, def?.tracerColor);
+      if (msg.ends.length) {
+        const aim = new THREE.Vector3(...msg.ends[0]).sub(new THREE.Vector3(...o)).normalize().toArray();
+        effects.muzzle(o, aim, def?.pellets > 1 ? 1.5 : 1);
+        effects.spray(o, aim, { count: 5, speed: 9, size: 0.03, life: 0.07, gravity: 0 });
+      }
       const dist = camera.position.distanceTo(new THREE.Vector3(...msg.origin));
       sfx.shoot(msg.weapon, Math.max(0.06, Math.min(1, 1 - dist / 90)));
       break;
@@ -143,7 +150,7 @@ function setPhase(phase, round) {
 function resize() {
   const w = innerWidth;
   const h = innerHeight;
-  renderer.setSize(w, h, false);
+  graphics.resize();
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   viewmodel.setAspect(w / h);
@@ -155,9 +162,14 @@ addEventListener('click', () => {
   sfx.unlock();
   if (!input.locked && !hud.chatOpen) input.requestLock();
 });
+
 input.onLockChange = (locked) => hud.setClickToPlay(!locked);
 
 addEventListener('keydown', (e) => {
+  if (e.code === 'F8') {
+    e.preventDefault();
+    graphics.cycleLevel();
+  }
   if (hud.chatOpen || !input.locked) return;
   if (e.code === 'KeyT' || e.code === 'Enter') {
     e.preventDefault();
@@ -174,13 +186,16 @@ addEventListener('keydown', (e) => {
   }
 });
 
+graphics.onChange = (level, manual) => hud.system(`Graphics: ${level}${manual ? '' : ' (lowered automatically, F8 to change)'}`);
+
 net.connect(name);
 
 let last = performance.now();
 let booted = false;
 function frame(t) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (t - last) / 1000);
+  const rawDt = (t - last) / 1000;
+  const dt = Math.min(0.05, rawDt);
   last = t;
   const now = Date.now();
 
@@ -192,10 +207,11 @@ function frame(t) {
   hud.update(dt);
   input.endFrame();
 
-  renderer.clear();
-  renderer.render(scene, camera);
-  renderer.clearDepth();
-  renderer.render(viewmodel.scene, viewmodel.camera);
+  graphics.render(dt, now);
+  const loaded = assetProgress();
+  hud.setLoading(loaded);
+  // Judge the frame rate only during play, once loading and light baking are out of the way
+  graphics.monitor(rawDt, loaded >= 1 && world.lightmap.done && input.locked);
 
   if (!booted) {
     booted = true;
@@ -203,4 +219,8 @@ function frame(t) {
     if (window.parent !== window) window.parent.postMessage({ type: 'game-booted' }, '*');
   }
 }
-requestAnimationFrame(frame);
+avatars.prewarm();
+graphics.prepare().then(() => {
+  last = performance.now();
+  requestAnimationFrame(frame);
+});

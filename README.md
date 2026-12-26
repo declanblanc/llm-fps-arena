@@ -50,7 +50,18 @@ commit on top. Patch notes are in-game (top right).
 ## Controls
 
 WASD move · Space jump (hold to bunny hop) · Shift/C crouch (slide while running) · 1/2/3 or mouse wheel to switch weapons
-LMB shoot · RMB aim/scope · R reload · Tab scoreboard · T chat · Esc free the mouse
+LMB shoot · RMB aim/scope · R reload · Tab scoreboard · T chat · F8 graphics quality · Esc free the mouse
+
+## Graphics
+
+The seed game renders in HDR with physically based materials, light baked on the GPU when the page loads, ambient
+occlusion, light shafts, ray-traced puddle reflections and bloom. Quality starts at High and drops a level by itself if
+the frame rate stays under 50; F8 cycles Low / Medium / High / Ultra. It needs WebGL 2 with hardware acceleration.
+
+Textures, models and fonts live in `game/client/assets` (about 7 MB, cached by the browser between rounds). They are
+free to use: see [CREDITS.md](game/client/assets/CREDITS.md).
+
+Changes to `game/` only reach a running arena after `npm run reset`, which discards the features players have added.
 
 ## Playing with friends
 

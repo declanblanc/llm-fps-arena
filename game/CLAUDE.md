@@ -11,17 +11,25 @@ server/index.js   HTTP (serves /play, /client/*, /shared/*), WebSocket at /ws, I
 server/game.js    GameRoom: players, health, damage, kills, respawns, 30 Hz snapshots
 shared/           Imported by BOTH server (Node) and client (browser). No DOM or Node APIs here.
   constants.js    tick rates, player size, movement tuning, colors
-  map.js          MAP.boxes (axis-aligned boxes: min/max/color/tex), MAP.spawns, sky/fog colors
+  map.js          MAP.boxes (axis-aligned boxes: min/max/color/tex), MAP.spawns, MAP.skyColor (sky/haze tint)
   weapons.js      WEAPONS table + LOADOUT (hitscan; pellets, spread, recoil, fire rate, ADS FOV)
   physics.js      stepPlayer(): acceleration, jump, crouch-slide, AABB collision, step-up
   raycast.js      rayBox / raycastBoxes
 client/index.html page + HUD markup + import map
 client/main.js    bootstrap, server message handling, frame loop, window.game
 client/player.js  LocalPlayer: look, movement, weapons, client-side hit detection, sends state/shoot
-client/avatars.js remote players: snapshot interpolation, blocky models, name tags, hitboxes
-client/world.js   sky, fog, lights, map meshes with procedural pixel textures
-client/viewmodel.js first-person gun (separate scene rendered on top)
-client/effects.js tracers, particle bursts
+client/avatars.js remote players: snapshot interpolation, soldier models with IK animation, name tags, hitboxes
+client/world.js   map meshes (BUILDERS turns each box into a crate, container, wall...), materials, sky, scenery
+client/gunmodels.js weapon models, used by both the first-person view and other players
+client/gunmaterials.js weapon materials and generated textures (worn edges, walnut, grip texture)
+client/viewmodel.js first-person gun + arms: ADS, recoil, reload, sway (separate scene drawn on top)
+client/effects.js tracers, sparks, smoke, blood, debris, bullet holes, shell casings, muzzle light
+client/lighting.js sun direction/color, sky brightness, haze, exposure: change the mood of the game here
+client/lightbake.js bakes bounced light for MAP.boxes into a lightmap on the GPU at page load
+client/graphics.js render pipeline (HDR, ambient occlusion, light shafts, bloom, grading) and quality levels
+client/fullscreen.js helper for fullscreen shader passes
+client/assets.js  streams textures/models from client/assets/ with placeholders; never blocks startup
+client/assets/    CC0 photoscanned textures, sky, models and fonts (see CREDITS.md). Binary: don't read these.
 client/hud.js     DOM HUD (health, ammo, killfeed, scoreboard, chat, death screen)
 client/audio.js   synthesized sound effects (WebAudio, no files)
 client/input.js   keyboard/mouse + pointer lock
@@ -45,11 +53,12 @@ fairly (damage, pickups, scoring) should go through server logic in `server/game
 
 ## Extension points
 
-- `window.game` exposes `{THREE, scene, camera, renderer, world, effects, avatars, hud, input, net, player, viewmodel, sfx, localId, phase, round, hooks}`.
+- `window.game` exposes `{THREE, scene, camera, renderer, world, effects, avatars, hud, input, net, player, viewmodel, graphics, sfx, localId, phase, round, hooks}`.
 - `game.hooks.update.push((dt, now) => …)` runs every frame; `game.hooks.message.push((msg) => …)` sees every server message.
-- New weapons: add to `WEAPONS` and `LOADOUT` in shared/weapons.js; give them a model in client/viewmodel.js `buildGun`
-  and a sound in client/audio.js. Keys 1-9 are read from each weapon's `key`.
-- New map geometry: push boxes in shared/map.js (collision, rendering and bullets all use MAP.boxes automatically).
+- New weapons: add to `WEAPONS` and `LOADOUT` in shared/weapons.js; give them a model in client/gunmodels.js `BUILDERS`
+  (unknown ids fall back to the rifle) and a sound in client/audio.js. Keys 1-9 are read from each weapon's `key`.
+- New map geometry: push boxes in shared/map.js (collision, rendering and bullets and baked lighting all use MAP.boxes automatically). Pick a `tex` from the list at the top of map.js.
+- Light sources that look bright (glow): use a MeshBasicMaterial with color values above 1, e.g. `new THREE.Color(6, 2, 1)`.
 - Movement tuning: shared/constants.js `MOVE`.
 
 ## Supervisor contract (do not break — the round system depends on it)
@@ -78,6 +87,20 @@ chat and go through a round. If anything fails you get the errors and a chance t
 
 Plain modern JavaScript (ES modules), no build step, no TypeScript. Make features visible and fun: new HUD text,
 sounds, and effects help players notice what changed.
+
+## Look and feel
+
+The style is realistic: a freight yard in low sun. Keep new things consistent with it.
+
+- Use `MeshStandardMaterial` with muted colors and sensible roughness/metalness. The sky lights it automatically.
+  Set `castShadow`/`receiveShadow` on new meshes.
+- Prefer beveled, detailed shapes over bare boxes: `RoundedBoxGeometry`, `LatheGeometry`, `ExtrudeGeometry`, or the
+  `Parts` helper in gunmodels.js, which also merges everything into a few draw calls.
+- Everything is rendered in HDR and tone mapped in graphics.js. Don't call `renderer.render` or change the render
+  target, tone mapping or `scene.fog` elsewhere; haze comes from `LIGHT.fogDensity`.
+- Boxes that move or disappear at runtime must not be in MAP.boxes at load: static boxes are merged and baked.
+- Lights are compiled into every shader. Adding or removing one mid-game freezes the page, so create it at startup
+  with intensity 0 and turn it up when needed.
 
 ## Performance
 

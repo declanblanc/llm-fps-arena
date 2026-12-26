@@ -20,6 +20,11 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.wav': 'audio/wav',
   '.mp3': 'audio/mpeg',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.glb': 'model/gltf-binary',
+  '.hdr': 'application/octet-stream',
+  '.woff2': 'font/woff2',
 };
 
 const server = http.createServer((req, res) => {
@@ -42,17 +47,29 @@ const server = http.createServer((req, res) => {
     res.end();
     return;
   }
-  fs.readFile(file, (err, data) => {
-    if (err) {
-      res.writeHead(404);
-      res.end('not found');
-      return;
+  const notFound = () => {
+    res.writeHead(404);
+    res.end('not found');
+  };
+  fs.stat(file, (err, stat) => {
+    if (err || !stat.isFile()) return notFound();
+    // Assets are megabytes and the page reloads every round, so let browsers keep them and only ask if they changed.
+    // Code is never cached: it's different after every deploy.
+    const headers = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' };
+    if (p.startsWith('/client/assets/')) {
+      headers['Cache-Control'] = 'no-cache';
+      headers.ETag = `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`;
+      if (req.headers['if-none-match'] === headers.ETag) {
+        res.writeHead(304, headers);
+        res.end();
+        return;
+      }
     }
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
-      'Cache-Control': 'no-store',
+    fs.readFile(file, (readErr, data) => {
+      if (readErr) return notFound();
+      res.writeHead(200, headers);
+      res.end(data);
     });
-    res.end(data);
   });
 });
 

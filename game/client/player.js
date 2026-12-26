@@ -140,8 +140,9 @@ export class LocalPlayer {
       this.camera.updateProjectionMatrix();
     }
 
-    const scoped = !!def.scope && this.ads > 0.9;
-    this.hud.showScope(scoped && this.alive);
+    // The rifle comes up to the eye first, then the view through the scope takes over
+    const scope = def.scope && this.alive ? Math.max(0, (this.ads - 0.6) / 0.4) : 0;
+    this.hud.showScope(scope > 0);
     this.viewmodel.update(dt, {
       speed: this.horizontalSpeed(),
       onGround: this.move.onGround,
@@ -149,10 +150,12 @@ export class LocalPlayer {
       reload: this.reloading ? Math.min(1, (now - this.reloadStart) / (this.reloadEnd - this.reloadStart)) : null,
       lookDX: dx,
       lookDY: dy,
-      hidden: scoped || !this.alive,
+      scope,
+      hidden: scope > 0 || !this.alive,
     });
     this.hud.setAmmo(this.weapon, this.ammo[this.weapon], this.reloading);
     this.hud.setWeaponSlots(this.loadout, this.weapon);
+    this.hud.setCrosshairFade(def.scope ? 0 : this.ads);
     this.hud.setCrosshairSpread(4 + this.currentSpread() * 500);
 
     // Keep a fixed send schedule with 2 ms of slack. Checking `now - lastSend >= 33.3` against whole-ms
@@ -215,10 +218,7 @@ export class LocalPlayer {
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
-    const muzzle = cam.position.clone()
-      .addScaledVector(fwd, 0.7)
-      .addScaledVector(right, 0.24 * (1 - this.ads))
-      .addScaledVector(up, -0.2 + 0.08 * this.ads);
+    const muzzle = this.viewmodel.toWorld(this.viewmodel.parts.muzzle);
 
     const hitboxes = this.avatars.hitboxes(this.id);
     const spread = this.currentSpread();
@@ -235,7 +235,7 @@ export class LocalPlayer {
       const dir = [dirV.x, dirV.y, dirV.z];
 
       const wall = raycastBoxes(origin, dir, MAP.boxes, def.range);
-      let best = wall ? { dist: wall.dist, normal: wall.normal, color: wall.box.color } : null;
+      let best = wall ? { dist: wall.dist, normal: wall.normal, color: wall.box.color, surface: wall.box.tex } : null;
       for (const hb of hitboxes) {
         const limit = best ? best.dist : def.range;
         const head = rayBox(origin, dir, hb.head.min, hb.head.max, limit);
@@ -251,7 +251,7 @@ export class LocalPlayer {
         hits.push({ id: best.player, head: best.head });
         this.effects.blood(end, best.head);
       } else if (best) {
-        this.effects.impact(end, best.normal, best.color);
+        this.effects.impact(end, best.normal, best.color, best.surface);
       }
     }
 
@@ -261,6 +261,12 @@ export class LocalPlayer {
     this.pitch = Math.min(1.55, this.pitch + recoil);
     this.yaw += (Math.random() - 0.5) * recoil * 0.4;
     this.viewmodel.kick(def.recoil);
+    this.effects.muzzle(muzzle.toArray(), fwd.toArray(), def.pellets > 1 || def.scope ? 1.5 : 1);
+    this.effects.casing(
+      this.viewmodel.toWorld(this.viewmodel.parts.eject),
+      right.multiplyScalar(2 + Math.random()).addScaledVector(up, 1.5 + Math.random()).addScaledVector(fwd, -0.3),
+      def.pellets > 1 ? 0.9 : def.scope ? 0.8 : 0.55,
+    );
     sfx.shoot(def.id);
   }
 }
