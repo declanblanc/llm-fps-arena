@@ -3,37 +3,54 @@ export class Hooks {
     this.onError = onError;
     this.handlers = new Map();
     this.loading = null;
+    this.heldUntilLoaded = [];
   }
 
   on(event, run) {
     if (!this.handlers.has(event)) this.handlers.set(event, []);
-    this.handlers.get(event).push({ feature: this.loading, run });
+    this.handlers.get(event).push({ feature: this.loading, run, failed: false });
   }
 
   emit(event, ...args) {
+    if (this.loading) {
+      this.heldUntilLoaded.push([event, ...args]);
+      return;
+    }
     const handlers = this.handlers.get(event);
     if (!handlers) return;
     for (const handler of [...handlers]) {
+      if (handler.failed) continue;
       try {
-        handler.run(...args);
+        const result = handler.run(...args);
+        if (result instanceof Promise) result.catch((err) => this.switchOff(event, handler, err));
       } catch (err) {
-        handlers.splice(handlers.indexOf(handler), 1);
-        this.onError(err, `${handler.feature ?? 'unknown feature'}, on "${event}"`);
+        this.switchOff(event, handler, err);
       }
     }
+  }
+
+  switchOff(event, handler, err) {
+    if (handler.failed) return;
+    handler.failed = true;
+    const handlers = this.handlers.get(event);
+    handlers.splice(handlers.indexOf(handler), 1);
+    this.onError(err, `${handler.feature ?? 'unknown feature'}, on "${event}"`);
   }
 
   async load(names, importFeature, host) {
     const modules = await Promise.allSettled(names.map((name) => importFeature(name)));
     modules.forEach(({ value, reason }, i) => {
+      const fail = (err) => this.onError(err, `${names[i]}, while loading`);
       this.loading = names[i];
       try {
         if (reason) throw reason;
-        value.default(host);
+        const result = value.default(host);
+        if (result instanceof Promise) result.catch(fail);
       } catch (err) {
-        this.onError(err, `${names[i]}, while loading`);
+        fail(err);
       }
       this.loading = null;
     });
+    for (const held of this.heldUntilLoaded.splice(0)) this.emit(...held);
   }
 }
