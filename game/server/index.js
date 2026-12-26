@@ -29,8 +29,17 @@ const MIME = {
 };
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, 'http://localhost');
-  let p = decodeURIComponent(url.pathname);
+  let p;
+  try {
+    p = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  } catch {
+    p = '\0';
+  }
+  if (p.includes('\0')) {
+    res.writeHead(400);
+    res.end('bad request');
+    return;
+  }
   if (p === '/health') {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('ok');
@@ -77,7 +86,7 @@ const server = http.createServer((req, res) => {
 });
 
 const room = new GameRoom({ sendToSupervisor: (msg) => process.send?.(msg) });
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
 wss.on('connection', (ws) => room.addClient(ws));
 
 process.on('message', (msg) => room.onSupervisorMessage(msg));
