@@ -17,7 +17,13 @@ function resolveSpecifier(spec, fromFile) {
   if (spec.startsWith('three/addons/')) return path.join(THREE, 'examples/jsm', spec.slice('three/addons/'.length));
   if (spec.startsWith('/vendor/three/')) return path.join(THREE, spec.slice('/vendor/three/'.length));
   if (spec.startsWith('/client/') || spec.startsWith('/shared/')) return path.join(gameDir, spec);
-  if (spec.startsWith('./') || spec.startsWith('../')) return path.resolve(path.dirname(fromFile), spec);
+  if (spec.startsWith('./') || spec.startsWith('../')) {
+    const file = path.resolve(path.dirname(fromFile), spec);
+    if (!/^(client|shared)[\\/]/.test(path.relative(gameDir, file))) {
+      throw new Error(`${rel(fromFile)}: cannot import "${spec}": browsers only get files in client/ and shared/. Move what both sides need to shared/.`);
+    }
+    return file;
+  }
   throw new Error(`${rel(fromFile)}: cannot resolve import "${spec}" (only relative paths, /client/, /shared/, "three" and "three/addons/..." are available in the browser)`);
 }
 

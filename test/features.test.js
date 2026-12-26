@@ -43,6 +43,15 @@ describe('features', { concurrency: true }, () => {
     assert.match(errors.join('\n'), /helper\.js.*export default/);
   });
 
+  test('a client feature that imports server code fails the deploy checks', async (t) => {
+    const { ok, errors } = await validate(await gameWith(t, {
+      'server/features/rocket.js': 'export const SPEED = 5;\nexport default () => {};',
+      'client/features/rocket.js': "import { SPEED } from '../../server/features/rocket.js';\nexport default () => SPEED;",
+    }));
+    assert.equal(ok, false);
+    assert.match(errors.join('\n'), /rocket\.js.*server\/features\/rocket\.js/);
+  });
+
   test('features can add bots, change damage, share state and handle messages without touching core files', async (t) => {
     const arena = await startArena(t, {
       SEED_DIR: await gameWith(t, {
