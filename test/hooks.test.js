@@ -49,3 +49,12 @@ test('an event caused by one feature loading reaches features loaded after it', 
   });
   assert.deepEqual(seen, ['bot']);
 });
+
+test('an error in a delayed action is reported instead of stopping the game', async () => {
+  const { hooks, errors } = setup();
+  hooks.after(0, () => {
+    throw new Error('fuse');
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(errors, ['delayed action: fuse']);
+});

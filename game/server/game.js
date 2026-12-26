@@ -38,6 +38,10 @@ export class GameRoom {
     this.hooks.on(event, handler);
   }
 
+  after(ms, run) {
+    return this.hooks.after(ms, run);
+  }
+
   share(name, value) {
     this.shared[name] = value;
     this.broadcast({ type: 'shared', name, value });
