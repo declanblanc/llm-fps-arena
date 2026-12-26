@@ -30,12 +30,17 @@ async function stop(arena) {
   await once(arena.child, 'exit');
 }
 
-async function shipFeature(arena) {
+async function deployFeature(arena) {
   const alice = await arena.join('Alice');
   alice.send({ type: 'start' });
   await alice.waitFor('state', (s) => s.phase === 'prompting');
   alice.send({ type: 'submitPrompt', text: 'a new sky' });
   const { deployId } = await alice.waitFor('reloadGame', (m) => m.reason === 'deploy', 60000);
+  return { alice, deployId };
+}
+
+async function shipFeature(arena) {
+  const { alice, deployId } = await deployFeature(arena);
   alice.send({ type: 'boot', deployId, ok: true });
   await until(() => arena.output().includes('1 ok, 0 errors'), 'the boot check');
   return alice;
@@ -67,6 +72,16 @@ describe('releases', { concurrency: true }, () => {
     assert.match(changelog[0].error, /kept crashing/);
     await until(() => gameIsUp(arena), 'the game to come back');
     await stop(arena);
+  });
+
+  test('browsers can still confirm a deploy after the server crashed once and came back', async (t) => {
+    const arena = await startArena(t, FAST);
+    const { alice } = await deployFeature(arena);
+    await crash(arena);
+    const { deployId } = await alice.waitFor('reloadGame', (m) => m.reason === 'restart');
+    alice.send({ type: 'boot', deployId, ok: true });
+    await until(() => /\[boot\] deploy \d+: /.test(arena.output()), 'the boot check');
+    assert.match(arena.output(), /1 ok, 0 errors/);
   });
 
   test('players can vote a feature out', async (t) => {
