@@ -74,6 +74,26 @@ test('repeating hello does not heal', (t) => {
   assert.equal(a.player.hp, 10);
 });
 
+test('features hear that a player joined before that player spawns', (t) => {
+  const { room, join } = setup(t);
+  const events = [];
+  for (const event of ['join', 'spawn']) room.on(event, () => events.push(event));
+  join('a');
+  room.addBot('bot');
+  assert.deepEqual(events, ['join', 'spawn', 'join', 'spawn']);
+});
+
+test('spawn protection also covers damage dealt by features', (t) => {
+  const { room, join, advance } = setup(t);
+  const a = join('a');
+  const b = join('b');
+  room.damage(b.player, 50, a.player, 'rocket', false);
+  assert.equal(b.player.hp, 100);
+  advance(SPAWN_PROTECTION_MS + 1);
+  room.damage(b.player, 50, a.player, 'rocket', false);
+  assert.equal(b.player.hp, 50);
+});
+
 test('a player who reconnects during a round keeps their score', (t) => {
   const { room, join } = setup(t);
   const a = join('a', 'session-a');

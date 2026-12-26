@@ -45,9 +45,9 @@ export class GameRoom {
 
   addBot(name) {
     const bot = this.addPlayer({ name, bot: true, joined: true });
-    this.respawn(bot);
     this.broadcast({ type: 'join', id: bot.id, name });
     this.hooks.emit('join', bot);
+    this.respawn(bot);
     return bot;
   }
 
@@ -170,9 +170,9 @@ export class GameRoom {
           serverTime: Date.now(),
           shared: this.shared,
         });
-        this.respawn(p);
         this.broadcast({ type: 'join', id: p.id, name: p.name }, p.id);
         this.hooks.emit('join', p);
+        this.respawn(p);
         break;
       }
       case 'state': {
@@ -209,7 +209,6 @@ export class GameRoom {
   handleShoot(p, msg) {
     const weapon = weaponById(msg.weapon);
     if (!p.alive || !weapon || !vec3(msg.origin)) return;
-    const now = Date.now();
     const burst = 1 + SHOT_JITTER_MS / weapon.fireIntervalMs;
     if (!this.allow(p, `shoot:${weapon.id}`, 1050 / weapon.fireIntervalMs, burst)) return;
     p.spawnProtectUntil = 0;
@@ -221,7 +220,6 @@ export class GameRoom {
     for (const hit of hits) {
       const target = this.players.get(hit?.id);
       if (!target || target === p || !target.alive) continue;
-      if (now < target.spawnProtectUntil) continue;
       const dmg = Math.round(weapon.damage * (hit.head ? weapon.headshotMult : 1));
       this.damage(target, dmg, p, weapon.id, !!hit.head);
     }
@@ -229,10 +227,11 @@ export class GameRoom {
 
   damage(target, amount, attacker, weaponId, head) {
     if (!target.alive) return;
+    if (attacker && attacker !== target && Date.now() < target.spawnProtectUntil) return;
     const hit = { target, attacker, weapon: weaponId, head, amount };
     this.hooks.emit('damage', hit);
     amount = hit.amount;
-    if (!(amount > 0)) return;
+    if (!(amount > 0) || !target.alive) return;
     target.hp = Math.max(0, target.hp - amount);
     target.regenAt = Date.now() + PLAYER.regenDelayMs;
     const killed = target.hp <= 0;
