@@ -15,6 +15,8 @@ const SHIN = 0.43;
 const UPPER_ARM = 0.29;
 const FOREARM = 0.27;
 const DEATH_TIME = 0.35;
+const SHADOW_MATERIALS = new Set(['shirt', 'shirt2', 'pants', 'vest', 'boot', 'helmet']);
+const GUN_SHADOW_MESHES = 3;
 
 function lerpAngle(a, b, t) {
   let d = b - a;
@@ -52,17 +54,17 @@ function nameTag(name, color) {
 let bones = null;
 function buildBones() {
   if (bones) return bones;
-  const rb = (w, h, d, x, y, z, r = 0.02, rx = 0, rz = 0) => new RoundedBoxGeometry(w, h, d, 3, r).rotateX(rx).rotateZ(rz).translate(x, y, z);
+  const rb = (w, h, d, x, y, z, r = 0.02, rx = 0, rz = 0) => new RoundedBoxGeometry(w, h, d, r >= 0.05 ? 2 : 1, r).rotateX(rx).rotateZ(rz).translate(x, y, z);
   const limb = (len, r0, r1, bulge = 0) => {
     const pts = [new THREE.Vector2(0.001, r0 * 0.75)];
-    for (let i = 0; i <= 14; i++) {
-      const t = i / 14;
-      pts.push(new THREE.Vector2(r0 + (r1 - r0) * t + Math.sin(Math.min(1, t * 1.7) * Math.PI) * bulge + Math.sin(t * 29) * 0.0022, -t * len));
+    for (let i = 0; i <= 7; i++) {
+      const t = i / 7;
+      pts.push(new THREE.Vector2(r0 + (r1 - r0) * t + Math.sin(Math.min(1, t * 1.7) * Math.PI) * bulge, -t * len));
     }
     pts.push(new THREE.Vector2(0.001, -len - r1 * 0.6));
-    return new THREE.LatheGeometry(pts.reverse(), 14);
+    return new THREE.LatheGeometry(pts.reverse(), 10);
   };
-  const ball = (r, x, y, z, sx = 1, sy = 1, sz = 1) => new THREE.SphereGeometry(r, 20, 14).scale(sx, sy, sz).translate(x, y, z);
+  const ball = (r, x, y, z, sx = 1, sy = 1, sz = 1) => new THREE.SphereGeometry(r, 14, 9).scale(sx, sy, sz).translate(x, y, z);
 
   const torso = new Parts();
   torso.add('pants', rb(0.33, 0.2, 0.225, 0, -0.03, 0.005, 0.085));
@@ -70,7 +72,7 @@ function buildBones() {
   torso.add('shirt', rb(0.385, 0.28, 0.235, 0, 0.33, 0.005, 0.1));
   torso.add('gear', rb(0.35, 0.05, 0.245, 0, 0.045, 0.004, 0.022));
   // Scarf around the neck
-  for (const [y, r] of [[0.485, 0.082], [0.515, 0.076], [0.545, 0.066]]) torso.add('scarf', new THREE.TorusGeometry(r, 0.03, 10, 22).rotateX(Math.PI / 2 - 0.12).scale(1, 0.9, 0.95).translate(0, y, 0.004));
+  for (const [y, r] of [[0.485, 0.082], [0.515, 0.076], [0.545, 0.066]]) torso.add('scarf', new THREE.TorusGeometry(r, 0.03, 6, 14).rotateX(Math.PI / 2 - 0.12).scale(1, 0.9, 0.95).translate(0, y, 0.004));
   torso.add('vest', rb(0.3, 0.32, 0.07, 0, 0.285, -0.118, 0.03));
   torso.add('vest', rb(0.31, 0.36, 0.075, 0, 0.295, 0.122, 0.03));
   for (const x of [-0.165, 0.165]) torso.add('vest', rb(0.05, 0.17, 0.2, x, 0.2, 0, 0.02));
@@ -92,12 +94,12 @@ function buildBones() {
   const head = new Parts();
   head.add('shirt2', ball(0.098, 0, 0.0, -0.006, 0.9, 1.16, 1.05));
   head.add('shirt2', rb(0.11, 0.075, 0.09, 0, -0.075, -0.045, 0.035));
-  const shell = new THREE.SphereGeometry(0.133, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.53).scale(0.93, 1, 1.08);
+  const shell = new THREE.SphereGeometry(0.133, 20, 9, 0, Math.PI * 2, 0, Math.PI * 0.53).scale(0.93, 1, 1.08);
   head.add('helmet', shell.rotateX(0.08).translate(0, 0.022, 0.008));
-  head.add('helmet', new THREE.TorusGeometry(0.128, 0.0075, 8, 32).rotateX(Math.PI / 2 + 0.08).scale(0.95, 1, 1.09).translate(0, 0.012, 0.008));
+  head.add('helmet', new THREE.TorusGeometry(0.128, 0.0075, 5, 20).rotateX(Math.PI / 2 + 0.08).scale(0.95, 1, 1.09).translate(0, 0.012, 0.008));
   for (const x of [-0.122, 0.122]) {
     head.add('gear', rb(0.012, 0.024, 0.13, x, 0.045, 0.008, 0.004)); // side rail
-    head.add('gear', new THREE.CylinderGeometry(0.04, 0.043, 0.035, 18).rotateZ(Math.PI / 2).translate(x * 0.86, -0.018, 0.012)); // headset
+    head.add('gear', new THREE.CylinderGeometry(0.04, 0.043, 0.035, 10).rotateZ(Math.PI / 2).translate(x * 0.86, -0.018, 0.012)); // headset
     head.add('gear', rb(0.008, 0.1, 0.014, x * 0.72, -0.06, -0.03, 0.003, 0.35));
   }
   head.add('gear', rb(0.05, 0.05, 0.03, 0, 0.082, -0.128, 0.008, -0.25)); // NVG mount
@@ -120,7 +122,7 @@ function buildBones() {
   const upperArm = new Parts();
   upperArm.add('shirt', limb(UPPER_ARM, 0.064, 0.05, 0.006));
   upperArm.add('shirt', ball(0.072, 0, -0.005, 0, 1, 1.05, 1));
-  upperArm.add('team', new THREE.CylinderGeometry(0.0655, 0.063, 0.055, 18, 1, true).translate(0, -0.12, 0));
+  upperArm.add('team', new THREE.CylinderGeometry(0.0655, 0.063, 0.055, 10, 1, true).translate(0, -0.12, 0));
   const forearm = new Parts();
   forearm.add('shirt', limb(FOREARM * 0.72, 0.052, 0.04, 0.004));
   forearm.add('gear', rb(0.07, 0.1, 0.03, 0, -0.03, 0.04, 0.014)); // elbow pad
@@ -132,6 +134,15 @@ function buildBones() {
   bones = { torso, head, thigh, shin, foot, upperArm, forearm, hand };
   for (const [name, parts] of Object.entries(bones)) bones[name] = parts.build(new THREE.Group(), new Proxy({}, { get: (_, k) => k })).children.map((m) => ({ mat: m.material, geometry: m.geometry }));
   return bones;
+}
+
+function heldGun(id) {
+  const gun = buildGun(id, { low: true });
+  const meshes = [];
+  gun.traverse((o) => o.isMesh && meshes.push(o));
+  meshes.sort((a, b) => b.geometry.attributes.position.count - a.geometry.attributes.position.count);
+  meshes.forEach((m, i) => (m.castShadow = i < GUN_SHADOW_MESHES));
+  return gun;
 }
 
 function buildModel(color) {
@@ -160,7 +171,8 @@ function buildModel(color) {
     const g = new THREE.Group();
     for (const { mat, geometry } of parts[name]) {
       const m = new THREE.Mesh(geometry, mats[mat]);
-      m.castShadow = m.receiveShadow = true;
+      m.castShadow = SHADOW_MATERIALS.has(mat);
+      m.receiveShadow = true;
       g.add(m);
     }
     parent.add(g);
@@ -375,7 +387,7 @@ export class Avatars {
     if (av.weaponId !== s.w && WEAPONS[s.w]) {
       if (av.guns[av.weaponId]) av.guns[av.weaponId].visible = false;
       av.weaponId = s.w;
-      if (!av.guns[s.w]) av.gunMount.add((av.guns[s.w] = buildGun(s.w)));
+      if (!av.guns[s.w]) av.gunMount.add((av.guns[s.w] = heldGun(s.w)));
       av.guns[s.w].visible = true;
     }
     av.kick *= Math.exp(-dt * 16);
