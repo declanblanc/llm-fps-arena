@@ -41,7 +41,10 @@ const hud = new Hud();
 const input = new Input(canvas);
 const viewmodel = new ViewModel(scene, camera);
 const graphics = new Graphics(renderer, scene, camera, viewmodel, world);
-const net = new Net(onMessage);
+const net = new Net((msg) => {
+  onMessage(msg);
+  hooks.emit(`msg:${msg.type}`, msg);
+});
 const player = new LocalPlayer({ camera, input, net, effects, avatars, hud, viewmodel, hooks });
 
 let name = null;
@@ -69,7 +72,6 @@ function playerInfo(id) {
 }
 
 function onMessage(msg) {
-  hooks.emit(`msg:${msg.type}`, msg);
   switch (msg.type) {
     case 'welcome':
       if (msg.map && msg.map !== MAP.id) return location.reload(); // reconnected to a server that has switched maps

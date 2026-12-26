@@ -41,7 +41,7 @@ export default function combat(game) {
       n.el.classList.remove('head', 'killed');
     }
     n.total += msg.dmg;
-    n.el.textContent = n.total;
+    n.el.textContent = Math.round(n.total);
     if (msg.head) n.el.classList.add('head');
     if (msg.killed) n.el.classList.add('killed');
   }
