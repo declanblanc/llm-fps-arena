@@ -226,7 +226,8 @@ export async function smokeTest(dir, map = '') {
     bots.push(a, b);
     child.send({ type: 'phase', phase: 'playing', round: 1 });
     const send = (bot, m) => bot.ws.readyState === 1 && bot.ws.send(JSON.stringify(m));
-    for (let i = 0; i < 10; i++) {
+    const sawKill = () => a.msgs.some((m) => m.type === 'kill');
+    for (let i = 0; i < 10 || (i < 50 && !sawKill() && exitCode === null); i++) {
       send(a, { type: 'state', p: [i * 0.3, 0, 0], v: [1, 0, 0], yaw: 0.1, pitch: 0, crouch: false, weapon: 'rifle' });
       send(b, { type: 'state', p: [5, 0, i * 0.3], v: [0, 0, 1], yaw: 1, pitch: 0.2, crouch: i % 2 === 0, weapon: 'rifle' });
       send(a, { type: 'shoot', weapon: 'rifle', origin: [0, 1.6, 0], ends: [[5, 1, 0]], hits: [{ id: b.id, head: i % 3 === 0 }] });
