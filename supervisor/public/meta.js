@@ -74,7 +74,7 @@ const LOG_ICON = { tool: '›', think: '…', status: '●', error: '⚠' };
 // ---------- game iframe + boot reporting ----------
 
 function loadFrame(deployId) {
-  const b = { deployId, errors: [], booted: false, reported: false };
+  const b = { deployId, errors: [], booted: false, report: null };
   boot = b;
   frame.src = `/play?v=${Date.now()}`;
   setTimeout(() => {
@@ -83,9 +83,9 @@ function loadFrame(deployId) {
 }
 
 function sendBoot(b) {
-  if (b !== boot || b.reported) return;
-  b.reported = true;
-  send({ type: 'boot', deployId: b.deployId, ok: b.booted && b.errors.length === 0, error: b.errors[0] || '' });
+  if (b !== boot || b.report) return;
+  b.report = { type: 'boot', deployId: b.deployId, ok: b.booted && b.errors.length === 0, error: b.errors[0] || '' };
+  send(b.report);
 }
 
 addEventListener('message', (e) => {
@@ -137,6 +137,7 @@ function handle(msg) {
   switch (msg.type) {
     case 'you':
       clientId = msg.clientId;
+      if (boot?.report) send(boot.report);
       break;
     case 'state':
       if (msg.request?.round !== state?.request?.round) log = [];
