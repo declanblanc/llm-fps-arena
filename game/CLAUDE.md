@@ -16,7 +16,9 @@ shared/features/<name>.js   optional: constants and math both sides import
 
 Players can vote a feature out, which reverts its commit. That only works if later features haven't edited the same lines,
 so keep everything in the feature's own files and edit other files only when no hook below fits. If a request changes an
-existing feature, edit that feature's file. `client/features/jumppads.js` and `client/features/combat.js` are good
+existing feature, edit that feature's file; if it removes one, replace the file's contents with `export default () => {};`.
+Every `.js` file directly in client/features/ or server/features/ is loaded as a feature, so put helpers in shared/features/
+or a subfolder. `client/features/jumppads.js` and `client/features/combat.js` are good
 examples to copy from.
 
 Example: medkits that respawn.
@@ -77,14 +79,14 @@ export default (game) => {
 | | |
 | --- | --- |
 | `room.on('tick', (dt, now) => …)` | 30×/s |
-| `room.on('join' / 'leave' / 'spawn', (p) => …)` | a player joined, left or respawned |
-| `room.on('damage', (hit) => …)` | before damage: `{target, attacker, weapon, head, amount}`. Change `hit.amount`; 0 cancels |
-| `room.on('kill', ({victim, killer, weapon, head}) => …)` | |
+| `room.on('join' / 'leave' / 'spawn', (p) => …)` | a player joined, left or (re)spawned. `join` comes first, before the player has a position |
+| `room.on('damage', (hit) => …)` | before damage: `{target, attacker, weapon, head, amount}`. `attacker` can be null. Change `hit.amount`; 0 cancels |
+| `room.on('kill', ({victim, killer, weapon, head}) => …)` | `killer` is null if nobody did it, and the victim after a fall |
 | `room.on('phase', (phase, previous) => …)` | |
-| `room.on('msg:<type>', (p, msg) => …)` | your own message from a client. Never trust its contents |
+| `room.on('msg:<type>', (p, msg) => …)` | your own message from a client, not the core ones (`hello`, `state`, `shoot`, `chat`, `fx`, `ping`). Never trust its contents. A client can send 60 a second, all features together |
 | `room.share(name, value)` | state everyone sees, sent now and to anyone who joins later. Call it when it changes, not every tick |
 | `room.send(p, msg)`, `room.broadcast(msg, exceptId)` | one-off messages |
-| `room.damage(target, amount, attacker, weaponId, head)` | |
+| `room.damage(target, amount, attacker, weaponId, head)` | `attacker` gets the kill, null for nobody. Attackers can't hurt someone who just spawned |
 | `room.addBot(name)`, `room.removePlayer(p)` | a player without a connection. Move it by setting `pos`, `vel`, `yaw` on every tick |
 
 `room.players` is a Map of `{id, name, bot, pos, vel, yaw, pitch, crouch, weapon, hp, alive, kills, deaths, …}`. Add your own
@@ -98,8 +100,8 @@ fields to players if you need them.
 | --- | --- |
 | `game.on('update', (dt, now) => …)` | every frame, after movement |
 | `game.on('move', (wish, move, dt) => …)` | before movement physics. Change `wish` (`forward, right, jump, crouch, yaw`) or `move` (`pos, vel, onGround, …`): double jump, dash, grapple |
-| `game.on('fire', (shot) => …)` | the player fired: `{weapon, origin, dir, muzzle}`. Set `shot.handled = true` to replace the bullets, e.g. with a projectile |
-| `game.on('msg:<type>', (msg) => …)` | any server message, core ones included |
+| `game.on('fire', (shot) => …)` | the player fired: `{weapon, origin, dir, muzzle}`. Set `shot.handled = true` to replace the bullets, e.g. with a projectile. The server and other players then hear nothing of the shot, so send your own message |
+| `game.on('msg:<type>', (msg) => …)` | any server message, core ones included, after the game itself has handled it |
 | `game.on('shared:<name>', (value) => …)` | what the server passed to `room.share` |
 | `game.net.send({type, …})` | to the server. `type: 'fx'` goes to all other players as is, with `from` added: enough for cosmetic things |
 | `game.input.isHeld(code)`, `wasPressed(code)` | search client/ for the key first, so two features don't share one |
