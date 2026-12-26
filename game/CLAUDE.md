@@ -30,6 +30,7 @@ client/graphics.js render pipeline (HDR, ambient occlusion, light shafts, bloom,
 client/fullscreen.js helper for fullscreen shader passes
 client/assets.js  streams textures/models from client/assets/ with placeholders; never blocks startup
 client/assets/    CC0 photoscanned textures, sky, models and fonts (see CREDITS.md). Binary: don't read these.
+client/combat.js  damage numbers, arcs pointing at attackers, kill rewards, match leader line
 client/hud.js     DOM HUD (health, ammo, killfeed, scoreboard, chat, death screen)
 client/audio.js   synthesized sound effects (WebAudio, no files)
 client/input.js   keyboard/mouse + pointer lock

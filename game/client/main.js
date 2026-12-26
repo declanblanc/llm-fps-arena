@@ -14,6 +14,7 @@ import { LocalPlayer } from './player.js';
 import { Graphics } from './graphics.js';
 import { assetProgress } from './assets.js';
 import { sfx } from './audio.js';
+import { setupCombat } from './combat.js';
 
 const canvas = document.getElementById('game');
 // Antialiasing, resolution and tone mapping are handled by graphics.js, which draws into its own HDR targets.
@@ -53,6 +54,8 @@ const game = {
   hooks: { update: [], message: [] },
 };
 window.game = game;
+
+setupCombat(game);
 
 const STREAKS = { 3: 'TRIPLE KILL', 5: 'RAMPAGE', 7: 'UNSTOPPABLE', 10: 'GODLIKE' };
 
@@ -104,7 +107,9 @@ function onMessage(msg) {
         hud.setDead(true, msg.killer !== msg.victim ? msg.killerName : '', Date.now() + RESPAWN_MS);
         sfx.death();
       } else if (meKiller) {
-        sfx.kill();
+        hud.killmarker();
+        if (msg.head) sfx.headshotKill();
+        else sfx.kill();
         if (STREAKS[msg.streak]) hud.streak(STREAKS[msg.streak]);
         else if (msg.head) hud.streak('HEADSHOT');
       }

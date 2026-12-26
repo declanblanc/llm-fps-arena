@@ -75,9 +75,19 @@ export class Hud {
   }
 
   hitmarker(head) {
+    if (this.hitTimer > 0 && this.el.hitmarker.classList.contains('kill')) return; // don't cut a kill marker short
+    this.el.hitmarker.classList.remove('kill');
     this.el.hitmarker.classList.add('show');
     this.el.hitmarker.classList.toggle('head', !!head);
     this.hitTimer = 0.12;
+  }
+
+  // Bigger, red and longer than a hit, for every kill
+  killmarker() {
+    const { classList } = this.el.hitmarker;
+    classList.remove('head');
+    classList.add('show', 'kill');
+    this.hitTimer = 0.4;
   }
 
   damageFlash(amount) {

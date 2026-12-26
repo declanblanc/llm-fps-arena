@@ -73,6 +73,20 @@ export const sfx = {
     tone({ freq: 660, dur: 0.1, gain: 0.25, type: 'square' });
     tone({ freq: 990, dur: 0.18, gain: 0.25, type: 'square', at: 0.08 });
   },
+  // Headshot kill: a hard crack and thump, then a bright metallic ding that rings out
+  headshotKill() {
+    noise({ dur: 0.05, freq: 4200, q: 1.2, gain: 0.7, type: 'bandpass' });
+    tone({ freq: 190, to: 48, dur: 0.2, gain: 0.6, type: 'sine' });
+    tone({ freq: 1568, dur: 0.5, gain: 0.3, type: 'triangle', at: 0.03 });
+    tone({ freq: 2349, dur: 0.7, gain: 0.22, type: 'sine', at: 0.09 });
+    tone({ freq: 3136, dur: 0.9, gain: 0.14, type: 'sine', at: 0.15 });
+    tone({ freq: 4230, dur: 0.35, gain: 0.05, type: 'sine', at: 0.03 }); // off-key overtone, for the metal
+  },
+  // Kill reward: a magazine clicking home and a soft lift
+  reward() {
+    noise({ dur: 0.05, freq: 2600, q: 2, gain: 0.4, type: 'bandpass', at: 0.16 });
+    tone({ freq: 520, to: 1040, dur: 0.25, gain: 0.12, type: 'sine', at: 0.2 });
+  },
   hurt() {
     tone({ freq: 220, to: 110, dur: 0.15, gain: 0.3, type: 'sawtooth' });
   },
