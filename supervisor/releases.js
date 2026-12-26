@@ -68,7 +68,7 @@ export class Releases extends EventEmitter {
     this.game.wantedMap = this.store.state.map;
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.game.start();
+        return await this.game.restart();
       } catch (err) {
         console.error(`[boot] game server failed to start: ${err.message}`);
         if (err.message.includes('EADDRINUSE') || attempt >= MAX_STEPS_BACK || !(await this.stepBack())) throw err;
