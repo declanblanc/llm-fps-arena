@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RUNTIME = path.join(ROOT, 'runtime');
+const RUNTIME = path.resolve(process.env.RUNTIME_DIR || path.join(ROOT, 'runtime'));
 const num = (name, fallback) => (process.env[name] ? Number(process.env[name]) : fallback);
 
 export const config = {
