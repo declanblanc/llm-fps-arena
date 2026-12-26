@@ -9,6 +9,7 @@ export class Net {
     this.bestRtt = Infinity;
     this.rtt = 0;
     this.name = 'Player';
+    this.session = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setInterval(() => this.send({ type: 'ping', t: Date.now() }), 2000);
   }
 
@@ -19,7 +20,7 @@ export class Net {
     this.ws = ws;
     ws.onopen = () => {
       this.connected = true;
-      this.send({ type: 'hello', name: this.name });
+      this.send({ type: 'hello', name: this.name, session: this.session });
       this.send({ type: 'ping', t: Date.now() });
     };
     ws.onmessage = (ev) => {

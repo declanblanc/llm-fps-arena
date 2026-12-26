@@ -89,6 +89,7 @@ export class LocalPlayer {
   }
 
   update(dt, now) {
+    this.frameMs = dt * 1000;
     const input = this.input;
     const active = input.locked && input.enabled;
     const [dx, dy] = input.consumeLook();
@@ -210,7 +211,8 @@ export class LocalPlayer {
 
   fire(def, now) {
     this.ammo[def.id]--;
-    this.nextFireAt = now + def.fireIntervalMs;
+    const overshoot = Math.min(now - this.nextFireAt, this.frameMs, def.fireIntervalMs);
+    this.nextFireAt = now + def.fireIntervalMs - overshoot;
 
     const cam = this.camera;
     cam.updateMatrixWorld();
