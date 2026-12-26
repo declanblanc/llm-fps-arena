@@ -5,18 +5,20 @@
 //   4. those are combined with distance fog                         -> hdrRT
 //   5. bloom, color grading, tone mapping, vignette and grain       -> screen
 //      (or the view through the sniper scope: eyepiece, reticle, lens distortion)
-// Quality steps down by itself when the frame rate is low; F8 picks a level by hand.
+// Quality follows the frame rate by itself (quality.js); F8 picks a level by hand.
 
 import * as THREE from 'three';
 import { LIGHT, SKY_GLSL } from './lighting.js';
 import { FullscreenPass } from './fullscreen.js';
+import { AutoQuality } from './quality.js';
 
 export const LEVELS = [
   { name: 'Low', scale: 0.7, samples: 0, shadow: 1024, fx: false, traced: false, bloom: 3 },
   { name: 'Medium', scale: 0.85, samples: 2, shadow: 2048, fx: true, traced: false, bloom: 4 },
-  { name: 'High', scale: 1, samples: 4, shadow: 4096, fx: true, traced: true, bloom: 5 },
+  { name: 'High', scale: 1, samples: 4, shadow: 2048, fx: true, traced: true, bloom: 5 },
   { name: 'Ultra', scale: 1.5, samples: 4, shadow: 4096, fx: true, traced: true, bloom: 5 },
 ];
+const DEFAULT_LEVEL = 2;
 const STORE = 'arena.gfx';
 
 const DEPTH_GLSL = /* glsl */ `
@@ -35,18 +37,14 @@ export class Graphics {
     renderer.info.autoReset = false;
     this.exposure = LIGHT.exposure;
     this.hurt = 0;
-    this.slow = 0;
-    this.frames = 0;
-    this.elapsed = 0;
-    this.warmup = 0;
     this.onChange = () => {};
 
     let saved = null;
     try {
       saved = JSON.parse(localStorage.getItem(STORE));
     } catch {}
-    this.auto = !saved?.manual;
-    this.level = LEVELS[saved?.level] ? saved.level : 2;
+    this.level = LEVELS[saved?.level] ? saved.level : DEFAULT_LEVEL;
+    this.quality = saved?.manual ? null : new AutoQuality({ level: this.level, best: DEFAULT_LEVEL, saved });
     this.createPasses();
     this.applyLevel();
   }
@@ -308,9 +306,9 @@ export class Graphics {
 
   setLevel(level, manual = true) {
     this.level = THREE.MathUtils.clamp(level, 0, LEVELS.length - 1);
-    if (manual) this.auto = false;
+    if (manual) this.quality = null;
     try {
-      localStorage.setItem(STORE, JSON.stringify({ level: this.level, manual: !this.auto }));
+      localStorage.setItem(STORE, JSON.stringify({ level: this.level, manual: !this.quality, ...this.quality?.memory }));
     } catch {}
     this.applyLevel();
     this.onChange(LEVELS[this.level].name, manual);
@@ -430,22 +428,25 @@ export class Graphics {
     return Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, 12000))]).catch((err) => console.warn('Shader warm-up failed', err));
   }
 
-  // Watches the real frame rate and drops a level after a few seconds below ~50 fps.
   monitor(rawDt, ready) {
-    if (!this.auto || !ready || document.hidden || rawDt > 0.5) {
-      this.frames = this.elapsed = this.slow = 0;
-      return;
+    if (!this.quality) return;
+    if (!ready || document.hidden || rawDt > 0.5) return this.quality.pause();
+    const level = this.quality.sample(rawDt);
+    if (level !== null) this.setLevel(level, false);
+  }
+
+  async warm(object) {
+    const { renderer, scene, camera, viewmodel } = this;
+    object.traverse((o) => {
+      if (!o.isMesh) return;
+      for (const value of Object.values(o.material)) if (value?.isTexture) renderer.initTexture(value);
+    });
+    const jobs = [];
+    for (const [s, c, rt] of [[scene, camera, this.worldRT], [viewmodel.scene, viewmodel.camera, this.gunRT]]) {
+      renderer.setRenderTarget(rt);
+      jobs.push(renderer.compileAsync(object, c, s));
     }
-    if ((this.warmup += rawDt) < 3) return;
-    this.frames++;
-    this.elapsed += rawDt;
-    if (this.elapsed < 1) return;
-    this.slow = this.frames / this.elapsed < 50 ? this.slow + 1 : 0;
-    this.frames = this.elapsed = 0;
-    if (this.slow >= 3 && this.level > 0) {
-      this.slow = 0;
-      this.warmup = 0;
-      this.setLevel(this.level - 1, false);
-    }
+    renderer.setRenderTarget(null);
+    await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, 5000))]);
   }
 }
