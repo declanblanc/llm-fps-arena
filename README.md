@@ -119,6 +119,8 @@ features players have added.
 
 ## Playing with friends
 
+New to this? Follow the step-by-step [setup guide](SETUP.md) for Linux, Mac and Windows.
+
 ```bash
 npm run share        # starts the game in the background + a public Cloudflare tunnel, prints the link
 npm run stop         # stops both
